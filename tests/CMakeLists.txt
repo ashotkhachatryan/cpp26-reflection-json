@@ -1,0 +1,5 @@
+add_executable(reflect_json_tests smoke_test.cpp)
+target_link_libraries(reflect_json_tests PRIVATE reflect_json_warnings Catch2::Catch2WithMain)
+
+include(Catch)
+catch_discover_tests(reflect_json_tests)
