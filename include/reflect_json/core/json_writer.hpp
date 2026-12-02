@@ -1,0 +1,144 @@
+// The abstract base class of every JSON writer.
+#pragma once
+
+#include <reflect_json/core/detail/json_position.hpp>
+#include <reflect_json/core/exceptions.hpp>
+#include <reflect_json/core/json_token.hpp>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace reflect_json {
+
+/// How a writer lays out its output.
+enum class Formatting {
+    None = 0,     ///< No extra whitespace.
+    Indented = 1, ///< Each item on its own line, indented by depth.
+};
+
+/// What a writer can write next.
+enum class WriteState {
+    Error = 0,       ///< An error happened; nothing more can be written.
+    Closed = 1,      ///< Close() has been called.
+    Object = 2,      ///< Inside an object, before a property name.
+    Array = 3,       ///< Inside an array.
+    Constructor = 4, ///< Inside a constructor.
+    Property = 5,    ///< After a property name, before its value.
+    Start = 6,       ///< Nothing has been written yet, or a root value is complete.
+};
+
+/// Writes JSON one token at a time, forward only.
+///
+/// This class checks that the tokens make valid JSON and keeps track of the
+/// path and the open containers. Subclasses produce the output: they
+/// override the Write* methods, call the base version first, and then write
+/// the token; the protected hooks write the separators and indentation the
+/// base class asks for. A subclass that overrides the `WriteEnd(JsonToken)`
+/// hook should add `using JsonWriter::WriteEnd;` so that the public
+/// `WriteEnd()` stays visible.
+class JsonWriter {
+public:
+    JsonWriter() = default;
+    JsonWriter(const JsonWriter&) = default;
+    JsonWriter(JsonWriter&&) noexcept = default;
+    JsonWriter& operator=(const JsonWriter&) = default;
+    JsonWriter& operator=(JsonWriter&&) noexcept = default;
+    virtual ~JsonWriter() = default;
+
+    /// Writes any buffered output.
+    virtual void Flush() = 0;
+
+    /// Ends the open containers if AutoCompleteOnClose() is set, then
+    /// changes the state to Closed; writing anything after that throws.
+    virtual void Close();
+
+    /// Starts an object.
+    virtual void WriteStartObject();
+    /// Ends the innermost open object, ending any containers inside it first.
+    virtual void WriteEndObject();
+    /// Starts an array.
+    virtual void WriteStartArray();
+    /// Ends the innermost open array, ending any containers inside it first.
+    virtual void WriteEndArray();
+    /// Starts a constructor call, `new Name(`.
+    virtual void WriteStartConstructor(std::string_view name);
+    /// Ends the innermost open constructor.
+    virtual void WriteEndConstructor();
+    /// Writes a property name inside an object.
+    virtual void WritePropertyName(std::string_view name);
+    /// Ends the innermost open container.
+    virtual void WriteEnd();
+    /// Writes a null value.
+    virtual void WriteNull();
+    /// Writes an undefined value.
+    virtual void WriteUndefined();
+
+    /// Writes a comment, `/*text*/`. Comments don't count as values, so no
+    /// separator is written before them.
+    virtual void WriteComment(std::optional<std::string_view> text);
+
+    /// Writes `json` as it is, without changing the writer's state.
+    virtual void WriteRaw(std::string_view json);
+
+    /// Writes `json` as it is, in place of a value: the state changes as if
+    /// a value had been written.
+    virtual void WriteRawValue(std::string_view json);
+
+    /// What can be written next.
+    [[nodiscard]] reflect_json::WriteState WriteState() const noexcept;
+
+    /// The path of the token being written, such as `a.b[2]`.
+    [[nodiscard]] std::string Path() const;
+
+    /// How the output is laid out. The default is Formatting::None.
+    [[nodiscard]] reflect_json::Formatting Formatting() const noexcept { return formatting_; }
+    void Formatting(reflect_json::Formatting value) noexcept { formatting_ = value; }
+
+    /// Whether Close() ends the open containers. The default is true.
+    [[nodiscard]] bool AutoCompleteOnClose() const noexcept { return auto_complete_on_close_; }
+    void AutoCompleteOnClose(bool value) noexcept { auto_complete_on_close_ = value; }
+
+protected:
+    /// The number of open containers.
+    [[nodiscard]] int Top() const noexcept;
+
+    /// Writes the end of a container: EndObject, EndArray or EndConstructor.
+    virtual void WriteEnd(JsonToken token);
+    /// Writes a line break and indentation before a token (Indented only).
+    virtual void WriteIndent();
+    /// Writes the separator between items, a comma in JSON text.
+    virtual void WriteValueDelimiter();
+    /// Writes the space after a property name (Indented only).
+    virtual void WriteIndentSpace();
+
+    /// Updates the state for a value about to be written; subclasses call
+    /// it from their own value-writing methods.
+    void InternalWriteValue(JsonToken token);
+
+private:
+    enum class state { start, property, object_start, object, array_start, array, constructor_start, constructor,
+                       closed };
+
+    void internal_write_start(JsonToken token, detail::container_type container);
+    void internal_write_end(detail::container_type container);
+    void auto_complete(JsonToken token_being_written);
+    void auto_complete_close(detail::container_type container);
+    [[nodiscard]] int levels_to_complete(detail::container_type container) const;
+    void write_end(detail::container_type container);
+    void update_current_state() noexcept;
+    void update_scope_with_finished_value() noexcept;
+    void push(detail::container_type container);
+    detail::container_type pop();
+    [[nodiscard]] JsonWriterException create_exception(std::string_view message) const;
+    [[nodiscard]] static std::string_view state_name(state s) noexcept;
+
+    std::vector<detail::json_position> stack_;
+    detail::json_position current_position_;
+    state current_state_ = state::start;
+    reflect_json::Formatting formatting_ = reflect_json::Formatting::None;
+    bool auto_complete_on_close_ = true;
+};
+
+} // namespace reflect_json
