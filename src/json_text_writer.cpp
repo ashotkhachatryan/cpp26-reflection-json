@@ -16,10 +16,22 @@ namespace reflect_json {
 
 namespace {
 
-constexpr char quote_char = '"';
+constexpr std::string_view hex_digits = "0123456789abcdef";
+
+// Writes `\uXXXX` for one UTF-16 code unit.
+std::string_view unicode_escape(char32_t unit, std::array<char, 12>& buffer, std::size_t at = 0) noexcept {
+    buffer[at] = '\\';
+    buffer[at + 1] = 'u';
+    buffer[at + 2] = hex_digits[(unit >> 12) & 15];
+    buffer[at + 3] = hex_digits[(unit >> 8) & 15];
+    buffer[at + 4] = hex_digits[(unit >> 4) & 15];
+    buffer[at + 5] = hex_digits[unit & 15];
+    return {buffer.data(), at + 6};
+}
 
 // The escape for an ASCII character, or empty when it is written as it is.
-std::string_view ascii_escape(unsigned char c, std::array<char, 6>& buffer) noexcept {
+std::string_view ascii_escape(unsigned char c, char quote, StringEscapeHandling handling,
+                              std::array<char, 12>& buffer) noexcept {
     switch (c) {
     case '\t': return "\\t";
     case '\n': return "\\n";
@@ -27,15 +39,35 @@ std::string_view ascii_escape(unsigned char c, std::array<char, 6>& buffer) noex
     case '\f': return "\\f";
     case '\b': return "\\b";
     case '\\': return "\\\\";
-    case '"': return "\\\"";
     default: break;
     }
-    if (c >= 0x20) {
+    if (handling == StringEscapeHandling::EscapeHtml) {
+        if (c == '<' || c == '>' || c == '&' || c == '\'' || c == '"') {
+            return unicode_escape(c, buffer);
+        }
+    } else if (c == static_cast<unsigned char>(quote)) {
+        return quote == '"' ? "\\\"" : "\\'";
+    }
+    if (c < 0x20) {
+        return unicode_escape(c, buffer);
+    }
+    return {};
+}
+
+// The escape for a non-ASCII character, or empty when it is written as it is.
+std::string_view non_ascii_escape(char32_t c, StringEscapeHandling handling, std::array<char, 12>& buffer) noexcept {
+    if (c == 0x85 || c == 0x2028 || c == 0x2029) {
+        return unicode_escape(c, buffer);
+    }
+    if (handling != StringEscapeHandling::EscapeNonAscii) {
         return {};
     }
-    constexpr std::string_view hex = "0123456789abcdef";
-    buffer = {'\\', 'u', '0', '0', hex[c >> 4], hex[c & 15]};
-    return {buffer.data(), buffer.size()};
+    if (c < 0x10000) {
+        return unicode_escape(c, buffer);
+    }
+    const char32_t offset = c - 0x10000;
+    unicode_escape(0xD800 + (offset >> 10), buffer);
+    return unicode_escape(0xDC00 + (offset & 0x3FF), buffer, 6);
 }
 
 } // namespace
@@ -96,7 +128,7 @@ void JsonTextWriter::WriteStartConstructor(std::string_view name) {
 
 void JsonTextWriter::WritePropertyName(std::string_view name) {
     JsonWriter::WritePropertyName(name);
-    write_escaped(name);
+    write_escaped(name, quote_name_);
     write(':');
 }
 
@@ -201,9 +233,9 @@ void JsonTextWriter::write_float(bool finite, const std::string& text, bool null
     } else if (FloatFormatHandling() == reflect_json::FloatFormatHandling::DefaultValue) {
         write(nullable ? "null" : "0.0");
     } else {
-        write(quote_char);
+        write(quote_char_);
         write(text);
-        write(quote_char);
+        write(quote_char_);
     }
 }
 
@@ -221,9 +253,9 @@ void JsonTextWriter::WriteValue(std::span<const std::uint8_t> value) {
     JsonWriter::WriteValue(value);
     std::string text;
     text.reserve((value.size() + 2) / 3 * 4 + 2);
-    text += quote_char;
+    text += quote_char_;
     detail::encode_base64(value, text);
-    text += quote_char;
+    text += quote_char_;
     write(text);
 }
 
@@ -275,30 +307,28 @@ void JsonTextWriter::write(char c) {
     }
 }
 
-void JsonTextWriter::write_escaped(std::string_view text) {
+void JsonTextWriter::write_escaped(std::string_view text, bool quote) {
     // Runs of characters that need no escape are written in one piece.
-    write(quote_char);
+    if (quote) {
+        write(quote_char_);
+    }
+    const auto handling = StringEscapeHandling();
     std::size_t run_start = 0;
     std::size_t pos = 0;
-    std::array<char, 6> buffer{};
+    std::array<char, 12> buffer{};
     while (pos < text.size()) {
         const auto c = static_cast<unsigned char>(text[pos]);
         std::string_view escape;
         std::size_t length = 1;
         if (c < 0x80) {
-            escape = ascii_escape(c, buffer);
+            escape = ascii_escape(c, quote_char_, handling, buffer);
         } else {
             const auto sequence = detail::check_utf8(text, pos);
             if (!sequence.valid) {
                 throw JsonWriterException::Create("Invalid UTF-8 in string.", Path());
             }
             length = sequence.length;
-            switch (detail::decode_utf8(text, pos, length)) {
-            case 0x85: escape = "\\u0085"; break;
-            case 0x2028: escape = "\\u2028"; break;
-            case 0x2029: escape = "\\u2029"; break;
-            default: break;
-            }
+            escape = non_ascii_escape(detail::decode_utf8(text, pos, length), handling, buffer);
         }
         if (!escape.empty()) {
             write(text.substr(run_start, pos - run_start));
@@ -308,7 +338,16 @@ void JsonTextWriter::write_escaped(std::string_view text) {
         pos += length;
     }
     write(text.substr(run_start));
-    write(quote_char);
+    if (quote) {
+        write(quote_char_);
+    }
+}
+
+void JsonTextWriter::QuoteChar(char value) {
+    if (value != '"' && value != '\'') {
+        throw std::invalid_argument("Invalid JavaScript string quote character. Valid quote characters are ' and \".");
+    }
+    quote_char_ = value;
 }
 
 } // namespace reflect_json

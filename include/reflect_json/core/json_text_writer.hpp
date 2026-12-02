@@ -13,8 +13,8 @@ namespace reflect_json {
 ///
 /// Strings must be UTF-8; invalid UTF-8 throws JsonWriterException. Quotes,
 /// backslashes and control characters are escaped, and so are U+0085,
-/// U+2028 and U+2029, which end lines in JavaScript; other text is written
-/// as it is.
+/// U+2028 and U+2029, which end lines in JavaScript; StringEscapeHandling()
+/// says what else is.
 ///
 /// The destructor calls Close(), so open containers are completed, unless
 /// the writer is being destroyed by an exception; then the output is left
@@ -73,6 +73,16 @@ public:
     [[nodiscard]] char IndentChar() const noexcept { return indent_char_; }
     void IndentChar(char value) noexcept { indent_char_ = value; }
 
+    /// The character that quotes strings and property names: `"` (the
+    /// default) or `'`. Any other character throws std::invalid_argument.
+    /// The quote character is escaped inside strings; the other one is not.
+    [[nodiscard]] char QuoteChar() const noexcept { return quote_char_; }
+    void QuoteChar(char value);
+
+    /// Whether property names are quoted. The default is true.
+    [[nodiscard]] bool QuoteName() const noexcept { return quote_name_; }
+    void QuoteName(bool value) noexcept { quote_name_ = value; }
+
     /// The line break written before each indented line. The default is
     /// `\n` on every platform.
     [[nodiscard]] const std::string& NewLine() const noexcept { return new_line_; }
@@ -87,7 +97,7 @@ protected:
 private:
     void write(std::string_view text);
     void write(char c);
-    void write_escaped(std::string_view text);
+    void write_escaped(std::string_view text, bool quote = true);
     /// Writes a number's text, or NaN or an infinity as FloatFormatHandling
     /// says; `nullable` writes null in place of the default value.
     void write_float(bool finite, const std::string& text, bool nullable);
@@ -97,6 +107,8 @@ private:
     std::string new_line_ = "\n";
     int indentation_ = 2;
     char indent_char_ = ' ';
+    char quote_char_ = '"';
+    bool quote_name_ = true;
     // Exceptions in flight when the writer was made; more at destruction
     // means it is being unwound.
     int uncaught_exceptions_ = 0;

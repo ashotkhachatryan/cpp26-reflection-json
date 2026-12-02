@@ -31,6 +31,14 @@ enum class FloatFormatHandling {
     DefaultValue = 2, ///< As `0.0`, or as `null` when written from an optional.
 };
 
+/// Which characters of a string a writer escapes. Quotes, backslashes and
+/// control characters are always escaped.
+enum class StringEscapeHandling {
+    Default = 0,        ///< Only what must be escaped.
+    EscapeNonAscii = 1, ///< Also every non-ASCII character, as `\uXXXX`.
+    EscapeHtml = 2,     ///< Also `<`, `>`, `&`, `'` and `"`, as `\uXXXX`.
+};
+
 /// What a writer can write next.
 enum class WriteState {
     Error = 0,       ///< An error happened; nothing more can be written.
@@ -191,6 +199,13 @@ public:
     }
     void FloatFormatHandling(reflect_json::FloatFormatHandling value) noexcept { float_format_handling_ = value; }
 
+    /// Which characters of strings are escaped. The default is
+    /// StringEscapeHandling::Default.
+    [[nodiscard]] reflect_json::StringEscapeHandling StringEscapeHandling() const noexcept {
+        return string_escape_handling_;
+    }
+    void StringEscapeHandling(reflect_json::StringEscapeHandling value) noexcept { string_escape_handling_ = value; }
+
     /// Whether Close() ends the open containers. The default is true.
     [[nodiscard]] bool AutoCompleteOnClose() const noexcept { return auto_complete_on_close_; }
     void AutoCompleteOnClose(bool value) noexcept { auto_complete_on_close_ = value; }
@@ -234,6 +249,7 @@ private:
     state current_state_ = state::start;
     reflect_json::Formatting formatting_ = reflect_json::Formatting::None;
     reflect_json::FloatFormatHandling float_format_handling_ = reflect_json::FloatFormatHandling::String;
+    reflect_json::StringEscapeHandling string_escape_handling_ = reflect_json::StringEscapeHandling::Default;
     bool auto_complete_on_close_ = true;
 };
 

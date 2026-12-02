@@ -15,6 +15,7 @@ add_executable(reflect_json_tests
   core/json_text_reader_strings_test.cpp
   core/json_text_reader_utf8_test.cpp
   core/json_text_writer_numbers_test.cpp
+  core/json_text_writer_strings_test.cpp
   core/json_text_writer_test.cpp
   core/json_token_test.cpp
   core/json_writer_test.cpp)
