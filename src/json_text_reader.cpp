@@ -1,7 +1,9 @@
 #include <reflect_json/core/json_text_reader.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <limits>
 #include <format>
 
 namespace reflect_json {
@@ -62,20 +64,88 @@ bool is_number_character(char c) noexcept {
     }
 }
 
-// The strict JSON integer grammar: -?(0|[1-9][0-9]*).
-bool is_json_integer(std::string_view text) noexcept {
+bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
+
+// Skips the digits at the front of `text` and returns how many there were.
+std::size_t skip_digits(std::string_view& text) noexcept {
+    std::size_t count = 0;
+    while (count < text.size() && is_digit(text[count])) {
+        ++count;
+    }
+    text.remove_prefix(count);
+    return count;
+}
+
+enum class number_kind { invalid, integer, floating };
+
+// Checks the strict JSON number grammar,
+// -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?, and tells an integer
+// (no fraction or exponent) from a float.
+number_kind classify_number(std::string_view text) noexcept {
     if (text.starts_with('-')) {
         text.remove_prefix(1);
     }
-    if (text.empty() || (text.size() > 1 && text.front() == '0')) {
-        return false;
+    const bool leading_zero = text.starts_with('0');
+    const std::size_t integer_digits = skip_digits(text);
+    if (integer_digits == 0 || (leading_zero && integer_digits > 1)) {
+        return number_kind::invalid;
     }
-    for (const char c : text) {
-        if (c < '0' || c > '9') {
-            return false;
+    number_kind kind = number_kind::integer;
+    if (text.starts_with('.')) {
+        text.remove_prefix(1);
+        if (skip_digits(text) == 0) {
+            return number_kind::invalid;
+        }
+        kind = number_kind::floating;
+    }
+    if (text.starts_with('e') || text.starts_with('E')) {
+        text.remove_prefix(1);
+        if (text.starts_with('+') || text.starts_with('-')) {
+            text.remove_prefix(1);
+        }
+        if (skip_digits(text) == 0) {
+            return number_kind::invalid;
+        }
+        kind = number_kind::floating;
+    }
+    return text.empty() ? kind : number_kind::invalid;
+}
+
+// The value of a valid JSON float that is outside the range of double:
+// infinity if it is too large, zero if it is too small, with its sign.
+double out_of_range_double(std::string_view text) noexcept {
+    const bool negative = text.starts_with('-');
+    if (negative) {
+        text.remove_prefix(1);
+    }
+    const std::size_t e = text.find_first_of("eE");
+    const std::string_view mantissa = text.substr(0, e);
+
+    // The decimal exponent of the first significant digit, plus one.
+    std::int64_t magnitude = 0;
+    const std::size_t point = std::min(mantissa.find('.'), mantissa.size());
+    const std::size_t first = mantissa.find_first_of("123456789");
+    if (first != std::string_view::npos) {
+        magnitude = first < point ? static_cast<std::int64_t>(point - first)
+                                  : -static_cast<std::int64_t>(first - point - 1);
+        if (e != std::string_view::npos) {
+            std::string_view exponent = text.substr(e + 1);
+            const bool negative_exponent = exponent.starts_with('-');
+            if (exponent.starts_with('+') || negative_exponent) {
+                exponent.remove_prefix(1);
+            }
+            // Exponents beyond this bound are all the same here.
+            constexpr std::int64_t bound = 1'000'000'000;
+            std::int64_t value = bound;
+            const auto result = std::from_chars(exponent.data(), exponent.data() + exponent.size(), value);
+            if (result.ec != std::errc{} || value > bound) {
+                value = bound;
+            }
+            magnitude += negative_exponent ? -value : value;
         }
     }
-    return true;
+    const double result = magnitude > 0 ? std::numeric_limits<double>::infinity() : 0.0;
+    return negative ? -result : result;
 }
 
 struct utf8_sequence {
@@ -338,12 +408,21 @@ void JsonTextReader::parse_number() {
     }
 
     const std::string_view number = text_.substr(start, pos_ - start);
-    if (!is_json_integer(number)) {
+    const number_kind kind = classify_number(number);
+    if (kind == number_kind::invalid) {
         throw_invalid_number(std::format("Input string '{}' is not a valid number.", number));
     }
 
     const char* const first = number.data();
     const char* const last = first + number.size();
+    if (kind == number_kind::floating) {
+        double value = 0;
+        if (std::from_chars(first, last, value).ec != std::errc{}) {
+            value = out_of_range_double(number);
+        }
+        SetToken(JsonToken::Float, value);
+        return;
+    }
     std::int64_t signed_value = 0;
     if (std::from_chars(first, last, signed_value).ec == std::errc{}) {
         SetToken(JsonToken::Integer, signed_value);

@@ -21,6 +21,10 @@ namespace reflect_json {
 /// Escape sequences are decoded to UTF-8. A `\u` escape for half of a
 /// surrogate pair that has no other half becomes U+FFFD (D15).
 ///
+/// A number without a fraction or exponent is an Integer token: int64, or
+/// uint64 above INT64_MAX. Any other number is a Float token holding a
+/// double; one too large becomes infinity and one too small becomes zero.
+///
 /// LinePosition() counts UTF-16 code units, so a character outside the Basic
 /// Multilingual Plane counts 2.
 class JsonTextReader : public JsonReader {

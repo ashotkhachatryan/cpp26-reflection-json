@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -22,6 +23,10 @@ TokenValue read_single(std::string_view json, JsonToken expected) {
     TokenValue value = reader.Value();
     CHECK_FALSE(reader.Read());
     return value;
+}
+
+double read_double(std::string_view json) {
+    return std::get<double>(read_single(json, JsonToken::Float));
 }
 
 std::int64_t read_int64(std::string_view json) {
@@ -105,6 +110,7 @@ TEST_CASE("strict mode rejects leading zeros, hex, octal and a leading plus",
     CHECK(error_of("01") == "Input string '01' is not a valid number. Path '', line 1, position 2.");
     CHECK(error_of("[-01]") == "Input string '-01' is not a valid number. Path '[0]', line 1, position 4.");
     CHECK(error_of("0x1F") == "Input string '0x1F' is not a valid number. Path '', line 1, position 4.");
+    CHECK(error_of("00.5") == "Input string '00.5' is not a valid number. Path '', line 1, position 4.");
     CHECK(error_of("[+1]") ==
           "Unexpected character encountered while parsing value: +. Path '', line 1, position 1.");
 }
@@ -125,4 +131,69 @@ TEST_CASE("after a bad number the reader can go on", "[json_text_reader][numbers
     REQUIRE(reader.Read());
     CHECK(std::get<std::int64_t>(reader.Value()) == 3);
     CHECK(reader.Path() == "[1]");
+}
+
+TEST_CASE("numbers with a fraction or exponent are read as double", "[json_text_reader][numbers]") {
+    CHECK(read_double("1.5") == 1.5);
+    CHECK(read_double("-0.25") == -0.25);
+    CHECK(read_double("0.0") == 0.0);
+    CHECK(read_double("1E-06") == 0.000001);
+    CHECK(read_double("1E-23") == 1e-23);
+    CHECK(read_double("2.5e-6") == 0.0000025);
+    CHECK(read_double("3e9") == 3000000000.0);
+    CHECK(read_double("6.0221418e23") == 602214180000000000000000.0);
+    CHECK(read_double("1e+2") == 100.0);
+    CHECK(read_double("10E2") == 1000.0);
+    // A fraction makes a double even when the value is whole.
+    CHECK(read_double("1.0") == 1.0);
+}
+
+TEST_CASE("ValueType of a float is double", "[json_text_reader][numbers]") {
+    JsonTextReader reader("[1.5]");
+    REQUIRE(reader.Read());
+    REQUIRE(reader.Read());
+    CHECK(reader.TokenType() == JsonToken::Float);
+    CHECK(reader.ValueType() == typeid(double));
+}
+
+TEST_CASE("negative zero keeps its sign", "[json_text_reader][numbers]") {
+    const double value = read_double("-0.0");
+    CHECK(value == 0.0);
+    CHECK(std::signbit(value));
+}
+
+TEST_CASE("the largest doubles are read exactly", "[json_text_reader][numbers]") {
+    CHECK(read_double("1.7976931348623157E+308") == std::numeric_limits<double>::max());
+    CHECK(read_double("-1.7976931348623157E+308") == std::numeric_limits<double>::lowest());
+    CHECK(read_double("4.9e-324") == std::numeric_limits<double>::denorm_min());
+}
+
+TEST_CASE("a double too large becomes infinity", "[json_text_reader][numbers]") {
+    CHECK(read_double("1E+309") == std::numeric_limits<double>::infinity());
+    CHECK(read_double("-1E+5000") == -std::numeric_limits<double>::infinity());
+    CHECK(read_double("1.7976931348623159E+308") == std::numeric_limits<double>::infinity());
+    CHECK(read_double("1e99999999999999999999") == std::numeric_limits<double>::infinity());
+    CHECK(read_double("123456789.5e301") == std::numeric_limits<double>::infinity());
+}
+
+TEST_CASE("a double too small becomes zero with its sign", "[json_text_reader][numbers]") {
+    CHECK(read_double("1e-400") == 0.0);
+    const double negative = read_double("-1e-400");
+    CHECK(negative == 0.0);
+    CHECK(std::signbit(negative));
+    CHECK(read_double("0.0000001e-320") == 0.0);
+    CHECK(read_double("1e-99999999999999999999") == 0.0);
+    CHECK(read_double("0e99999999999999999999") == 0.0);
+}
+
+TEST_CASE("strict mode follows the JSON number grammar for floats", "[json_text_reader][numbers]") {
+    CHECK(error_of("5.1231231E") ==
+          "Input string '5.1231231E' is not a valid number. Path '', line 1, position 10.");
+    CHECK(error_of("[1e+]") == "Input string '1e+' is not a valid number. Path '[0]', line 1, position 4.");
+    CHECK(error_of("[1.]") == "Input string '1.' is not a valid number. Path '[0]', line 1, position 3.");
+    CHECK(error_of("[.5]") == "Input string '.5' is not a valid number. Path '[0]', line 1, position 3.");
+    CHECK(error_of("[-.5]") == "Input string '-.5' is not a valid number. Path '[0]', line 1, position 4.");
+    CHECK(error_of("[1.2.3]") == "Input string '1.2.3' is not a valid number. Path '[0]', line 1, position 6.");
+    CHECK(error_of("[1e5e5]") == "Input string '1e5e5' is not a valid number. Path '[0]', line 1, position 6.");
+    CHECK(error_of("[1.e5]") == "Input string '1.e5' is not a valid number. Path '[0]', line 1, position 5.");
 }
