@@ -33,6 +33,15 @@ target_include_directories(reflect_json_core PUBLIC
 target_compile_features(reflect_json_core PUBLIC cxx_std_26)
 target_link_libraries(reflect_json_core PRIVATE reflect_json_warnings)
 
+# reflect_json: the header-only reflection serializer on top of the core.
+# Users of it need -freflection too.
+add_library(reflect_json INTERFACE)
+add_library(reflect_json::reflect_json ALIAS reflect_json)
+target_include_directories(reflect_json INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_options(reflect_json INTERFACE -freflection)
+target_link_libraries(reflect_json INTERFACE reflect_json_core)
+
 option(REFLECT_JSON_BUILD_TESTS "Build the reflect_json tests" ON)
 if(REFLECT_JSON_BUILD_TESTS)
   include(FetchContent)

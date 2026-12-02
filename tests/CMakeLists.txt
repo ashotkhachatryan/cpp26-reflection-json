@@ -19,9 +19,10 @@ add_executable(reflect_json_tests
   core/json_text_writer_strings_test.cpp
   core/json_text_writer_test.cpp
   core/json_token_test.cpp
-  core/json_writer_test.cpp)
+  core/json_writer_test.cpp
+  serialization/type_category_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE
-  reflect_json::core reflect_json_warnings Catch2::Catch2WithMain)
+  reflect_json::reflect_json reflect_json_warnings Catch2::Catch2WithMain)
 target_compile_definitions(reflect_json_tests PRIVATE
   REFLECT_JSON_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 

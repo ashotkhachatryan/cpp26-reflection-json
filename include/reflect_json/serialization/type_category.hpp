@@ -1,0 +1,145 @@
+// How the serializer treats each C++ type.
+#pragma once
+
+#include <reflect_json/core/big_integer.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <vector>
+
+namespace reflect_json {
+
+/// The way a type is written to and read from JSON.
+enum class type_category {
+    primitive,  ///< bool, integers, floating point, BigInteger: a JSON literal or number.
+    string,     ///< std::string, std::string_view, C strings and char: a JSON string.
+    bytes,      ///< std::vector<std::uint8_t> and std::vector<std::byte>: a base64 string.
+    enumeration,///< An enum: its underlying integer by default.
+    nullable,   ///< std::optional, smart pointers and pointers: null or the value.
+    sequence,   ///< A range of values, such as std::vector, std::set or std::array: an array.
+    map,        ///< A range of key-value pairs, such as std::map: an object.
+    tuple,      ///< std::pair, std::tuple and other tuple-like types: an array.
+    object,     ///< Any other class: an object with a property per member.
+    unsupported,///< None of the above, such as a union or a function.
+};
+
+/// Specialize to give a type another category, for example to write a
+/// class that is a range as an object:
+///
+///     template <> struct type_category_override<Matrix> {
+///         static constexpr type_category value = type_category::object;
+///     };
+template <typename T>
+struct type_category_override {};
+
+namespace detail {
+
+template <typename T>
+struct is_optional : std::false_type {};
+template <typename T>
+struct is_optional<std::optional<T>> : std::true_type {};
+
+template <typename T>
+struct is_smart_pointer : std::false_type {};
+template <typename T, typename D>
+struct is_smart_pointer<std::unique_ptr<T, D>> : std::true_type {};
+template <typename T>
+struct is_smart_pointer<std::shared_ptr<T>> : std::true_type {};
+
+template <typename T>
+concept has_category_override = requires {
+    { type_category_override<T>::value } -> std::convertible_to<type_category>;
+};
+
+template <typename T>
+concept is_char_type = std::same_as<T, char> || std::same_as<T, char8_t>;
+
+} // namespace detail
+
+/// bool, any integer but the character types, floating point and BigInteger.
+template <typename T>
+concept json_primitive = std::same_as<T, bool> || std::same_as<T, BigInteger> ||
+                         std::floating_point<T> ||
+                         (std::integral<T> && !detail::is_char_type<T> && !std::same_as<T, wchar_t> &&
+                          !std::same_as<T, char16_t> && !std::same_as<T, char32_t>);
+
+/// Text: std::string, std::string_view, a C string or a single char.
+template <typename T>
+concept json_string = std::same_as<T, std::string> || std::same_as<T, std::string_view> ||
+                      std::same_as<T, const char*> || std::same_as<T, char*> || std::same_as<T, char>;
+
+/// A vector of bytes, written as base64.
+template <typename T>
+concept json_bytes = std::same_as<T, std::vector<std::uint8_t>> || std::same_as<T, std::vector<std::byte>>;
+
+/// std::optional, std::unique_ptr, std::shared_ptr or a pointer.
+template <typename T>
+concept json_nullable = detail::is_optional<T>::value || detail::is_smart_pointer<T>::value ||
+                        (std::is_pointer_v<T> && !json_string<T> && !std::is_function_v<std::remove_pointer_t<T>>);
+
+/// A range whose elements are key-value pairs and that has a key and a
+/// mapped type, such as std::map and std::unordered_map.
+template <typename T>
+concept json_map = std::ranges::range<T> && requires {
+    typename T::key_type;
+    typename T::mapped_type;
+};
+
+/// Any other range, such as std::vector, std::list, std::set or std::array.
+template <typename T>
+concept json_sequence = std::ranges::range<T> && !json_map<T> && !json_string<T> && !json_bytes<T>;
+
+/// A tuple-like type that is not a range: std::pair and std::tuple.
+template <typename T>
+concept json_tuple = !std::ranges::range<T> && requires { std::tuple_size<T>::value; };
+
+namespace detail {
+
+template <typename T>
+consteval type_category detect_category() {
+    if constexpr (json_primitive<T>) {
+        return type_category::primitive;
+    } else if constexpr (json_string<T>) {
+        return type_category::string;
+    } else if constexpr (json_bytes<T>) {
+        return type_category::bytes;
+    } else if constexpr (std::is_enum_v<T>) {
+        return type_category::enumeration;
+    } else if constexpr (json_nullable<T>) {
+        return type_category::nullable;
+    } else if constexpr (json_map<T>) {
+        return type_category::map;
+    } else if constexpr (json_sequence<T>) {
+        return type_category::sequence;
+    } else if constexpr (json_tuple<T>) {
+        return type_category::tuple;
+    } else if constexpr (std::is_class_v<T>) {
+        return type_category::object;
+    } else {
+        return type_category::unsupported;
+    }
+}
+
+} // namespace detail
+
+/// The category of `T`, ignoring const and volatile: the override if there
+/// is one, otherwise the first concept above that `T` meets, in the order
+/// the enumerators are declared.
+template <typename T>
+inline constexpr type_category category_of = [] {
+    using U = std::remove_cv_t<T>;
+    if constexpr (detail::has_category_override<U>) {
+        return type_category_override<U>::value;
+    } else {
+        return detail::detect_category<U>();
+    }
+}();
+
+} // namespace reflect_json
