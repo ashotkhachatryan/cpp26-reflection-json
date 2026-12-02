@@ -1,0 +1,434 @@
+// The JSON document object model: JToken and its family.
+#pragma once
+
+#include <reflect_json/core/big_integer.hpp>
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <unordered_map>
+#include <variant>
+#include <vector>
+
+namespace reflect_json {
+
+/// The kind of a JToken.
+enum class JTokenType {
+    None,
+    Object,
+    Array,
+    Constructor,
+    Property,
+    Comment,
+    Integer,
+    Float,
+    String,
+    Boolean,
+    Null,
+    Undefined,
+    Date,
+    Raw,
+    Bytes,
+    Guid,
+    Uri,
+    TimeSpan,
+};
+
+/// The name of a JTokenType, such as "Object".
+[[nodiscard]] std::string ToString(JTokenType type);
+
+class JContainer;
+
+/// A node of a JSON document: an object, array, property or value.
+///
+/// Nodes in a document are owned by their parent and have exactly one.
+/// Top-level nodes are owned by their user: a JObject, JArray or JValue is
+/// a value type, and copying one copies the whole tree below it.
+class JToken {
+public:
+    virtual ~JToken() = default;
+
+    /// What kind of node this is.
+    [[nodiscard]] virtual JTokenType Type() const noexcept = 0;
+
+    /// Whether the node has children: a non-empty container.
+    [[nodiscard]] virtual bool HasValues() const noexcept = 0;
+
+    /// The container holding this node, or null at the top.
+    [[nodiscard]] JContainer* Parent() noexcept { return parent_; }
+    [[nodiscard]] const JContainer* Parent() const noexcept { return parent_; }
+
+    /// The top-most ancestor, or this node if it has no parent.
+    [[nodiscard]] JToken& Root() noexcept;
+    [[nodiscard]] const JToken& Root() const noexcept;
+
+    /// A copy of this node and everything below it, without a parent.
+    [[nodiscard]] std::unique_ptr<JToken> DeepClone() const { return clone(); }
+
+protected:
+    JToken() = default;
+    /// A copy has no parent.
+    JToken(const JToken&) noexcept {}
+    JToken(JToken&&) noexcept {}
+    /// Assignment keeps the node's place in its document.
+    JToken& operator=(const JToken&) noexcept { return *this; }
+    JToken& operator=(JToken&&) noexcept { return *this; }
+
+private:
+    friend class JContainer;
+
+    /// A deep copy, of the same dynamic type.
+    [[nodiscard]] virtual std::unique_ptr<JToken> clone() const = 0;
+    /// A new node of the same dynamic type that takes this one's content.
+    [[nodiscard]] virtual std::unique_ptr<JToken> move_out() = 0;
+
+    JContainer* parent_ = nullptr;
+};
+
+/// The value a JValue holds. Null, undefined, comments and strings are
+/// told apart by the JValue's Type().
+using JValueData =
+    std::variant<std::monostate, bool, std::int64_t, std::uint64_t, BigInteger, double, std::string,
+                 std::vector<std::uint8_t>>;
+
+class JValue;
+
+/// Types a JValue can be made from: bool, integers, floating point,
+/// BigInteger, strings, a char, byte vectors and nullptr.
+template <typename T>
+concept json_value_source =
+    !std::derived_from<std::remove_cvref_t<T>, JToken> && std::constructible_from<JValue, T>;
+
+/// A primitive value: null, undefined, a boolean, a number, a string, a
+/// comment or bytes.
+class JValue : public JToken {
+public:
+    /// Null.
+    JValue() noexcept : type_(JTokenType::Null) {}
+    JValue(std::nullptr_t) noexcept : type_(JTokenType::Null) {}
+    JValue(bool value) noexcept : type_(JTokenType::Boolean), value_(value) {}
+    /// A one-character string.
+    JValue(char value) : type_(JTokenType::String), value_(std::string(1, value)) {}
+    /// An integer; unsigned values above INT64_MAX keep their type.
+    template <std::integral T>
+        requires(!std::same_as<T, bool> && !std::same_as<T, char>)
+    JValue(T value) noexcept : type_(JTokenType::Integer) {
+        if constexpr (std::is_signed_v<T>) {
+            value_ = static_cast<std::int64_t>(value);
+        } else if (value <= static_cast<std::uint64_t>(INT64_MAX)) {
+            value_ = static_cast<std::int64_t>(value);
+        } else {
+            value_ = static_cast<std::uint64_t>(value);
+        }
+    }
+    JValue(double value) noexcept : type_(JTokenType::Float), value_(value) {}
+    JValue(float value) noexcept : type_(JTokenType::Float), value_(static_cast<double>(value)) {}
+    JValue(BigInteger value) : type_(JTokenType::Integer), value_(std::move(value)) {}
+    JValue(std::string value) noexcept : type_(JTokenType::String), value_(std::move(value)) {}
+    JValue(std::string_view value) : type_(JTokenType::String), value_(std::string(value)) {}
+    JValue(const char* value) : type_(JTokenType::String), value_(std::string(value)) {}
+    JValue(std::vector<std::uint8_t> value) noexcept : type_(JTokenType::Bytes), value_(std::move(value)) {}
+
+    JValue(const JValue& other) = default;
+    JValue(JValue&& other) noexcept = default;
+    JValue& operator=(const JValue& other) = default;
+    JValue& operator=(JValue&& other) noexcept = default;
+    ~JValue() override = default;
+
+    /// A null value.
+    [[nodiscard]] static JValue CreateNull() noexcept { return {}; }
+    /// An undefined value.
+    [[nodiscard]] static JValue CreateUndefined() noexcept { return JValue(JTokenType::Undefined, {}); }
+    /// A comment.
+    [[nodiscard]] static JValue CreateComment(std::string text) {
+        return JValue(JTokenType::Comment, std::move(text));
+    }
+    /// A string.
+    [[nodiscard]] static JValue CreateString(std::string text) { return JValue(std::move(text)); }
+
+    [[nodiscard]] JTokenType Type() const noexcept override { return type_; }
+    [[nodiscard]] bool HasValues() const noexcept override { return false; }
+
+    /// The value held.
+    [[nodiscard]] const JValueData& Value() const noexcept { return value_; }
+
+    /// Replaces the value, and the type with it.
+    void Value(JValue value) {
+        type_ = value.type_;
+        value_ = std::move(value.value_);
+    }
+
+protected:
+    JValue(JTokenType type, JValueData value) noexcept : type_(type), value_(std::move(value)) {}
+
+private:
+    [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JValue>(*this); }
+    [[nodiscard]] std::unique_ptr<JToken> move_out() override { return std::make_unique<JValue>(std::move(*this)); }
+
+    JTokenType type_;
+    JValueData value_;
+};
+
+/// Iterates over the children of a container as `Item&`.
+template <typename Item, typename Base>
+class child_iterator {
+public:
+    using iterator_category = std::random_access_iterator_tag;
+    using iterator_concept = std::random_access_iterator_tag;
+    using value_type = std::remove_cv_t<Item>;
+    using difference_type = std::ptrdiff_t;
+    using reference = Item&;
+
+    child_iterator() = default;
+    explicit child_iterator(Base base) : base_(base) {}
+
+    reference operator*() const { return static_cast<Item&>(**base_); }
+    Item* operator->() const { return &**this; }
+    reference operator[](difference_type n) const { return static_cast<Item&>(*base_[n]); }
+    child_iterator& operator++() {
+        ++base_;
+        return *this;
+    }
+    child_iterator operator++(int) { return child_iterator(base_++); }
+    child_iterator& operator--() {
+        --base_;
+        return *this;
+    }
+    child_iterator operator--(int) { return child_iterator(base_--); }
+    child_iterator& operator+=(difference_type n) {
+        base_ += n;
+        return *this;
+    }
+    child_iterator& operator-=(difference_type n) {
+        base_ -= n;
+        return *this;
+    }
+    friend child_iterator operator+(child_iterator i, difference_type n) { return i += n; }
+    friend child_iterator operator+(difference_type n, child_iterator i) { return i += n; }
+    friend child_iterator operator-(child_iterator i, difference_type n) { return i -= n; }
+    friend difference_type operator-(const child_iterator& a, const child_iterator& b) { return a.base_ - b.base_; }
+    friend bool operator==(const child_iterator&, const child_iterator&) = default;
+    friend auto operator<=>(const child_iterator&, const child_iterator&) = default;
+
+private:
+    Base base_{};
+};
+
+/// A node with children: JObject, JArray and JProperty.
+class JContainer : public JToken {
+    using storage = std::vector<std::unique_ptr<JToken>>;
+
+public:
+    using iterator = child_iterator<JToken, storage::const_iterator>;
+    using const_iterator = child_iterator<const JToken, storage::const_iterator>;
+
+    ~JContainer() override = default;
+
+    /// The number of children.
+    [[nodiscard]] std::size_t Count() const noexcept { return children_.size(); }
+    [[nodiscard]] bool HasValues() const noexcept override { return !children_.empty(); }
+
+    /// The first and last child, or null when there are none.
+    [[nodiscard]] JToken* First() noexcept { return children_.empty() ? nullptr : children_.front().get(); }
+    [[nodiscard]] const JToken* First() const noexcept {
+        return children_.empty() ? nullptr : children_.front().get();
+    }
+    [[nodiscard]] JToken* Last() noexcept { return children_.empty() ? nullptr : children_.back().get(); }
+    [[nodiscard]] const JToken* Last() const noexcept { return children_.empty() ? nullptr : children_.back().get(); }
+
+    /// The children, in order.
+    [[nodiscard]] iterator begin() noexcept { return iterator(children_.cbegin()); }
+    [[nodiscard]] iterator end() noexcept { return iterator(children_.cend()); }
+    [[nodiscard]] const_iterator begin() const noexcept { return const_iterator(children_.cbegin()); }
+    [[nodiscard]] const_iterator end() const noexcept { return const_iterator(children_.cend()); }
+
+protected:
+    JContainer() = default;
+    /// Copies every child.
+    JContainer(const JContainer& other);
+    /// Takes the children, which then name this container as their parent.
+    JContainer(JContainer&& other) noexcept;
+    JContainer& operator=(const JContainer& other);
+    JContainer& operator=(JContainer&& other) noexcept;
+
+    /// The child to insert for `item`: `item` itself if it has no parent,
+    /// otherwise a copy.
+    [[nodiscard]] static std::unique_ptr<JToken> take(std::unique_ptr<JToken> item);
+    [[nodiscard]] static std::unique_ptr<JToken> take(const JToken& item) { return item.clone(); }
+    [[nodiscard]] static std::unique_ptr<JToken> take(JToken&& item) {
+        return item.parent_ == nullptr ? item.move_out() : item.clone();
+    }
+
+    /// Inserts a child at `index`, after checking it may go there.
+    void insert_child(std::size_t index, std::unique_ptr<JToken> item);
+    /// Replaces the child at `index`.
+    void replace_child(std::size_t index, std::unique_ptr<JToken> item);
+    /// Throws std::invalid_argument if `item` can't be a child here.
+    virtual void validate(const JToken& item) const;
+
+    [[nodiscard]] const storage& children() const noexcept { return children_; }
+
+    /// The name used in error messages, such as "JObject".
+    [[nodiscard]] virtual std::string_view class_name() const noexcept = 0;
+
+private:
+    void adopt_all() noexcept;
+
+    storage children_;
+};
+
+/// The name of a node's class, for error messages: "JObject", "JArray",
+/// "JProperty" or "JValue".
+[[nodiscard]] std::string_view class_name_of(const JToken& token) noexcept;
+
+/// A name and its value, inside a JObject.
+class JProperty : public JContainer {
+public:
+    /// A property whose value is null.
+    explicit JProperty(std::string name);
+    /// A property with a copy of `value` (or `value` itself, moved).
+    JProperty(std::string name, const JToken& value);
+    JProperty(std::string name, JToken&& value);
+    JProperty(std::string name, std::unique_ptr<JToken> value);
+    template <json_value_source V>
+    JProperty(std::string name, V&& value) : JProperty(std::move(name), JValue(std::forward<V>(value))) {}
+
+    JProperty(const JProperty& other) = default;
+    JProperty(JProperty&& other) noexcept = default;
+    JProperty& operator=(const JProperty& other) = default;
+    JProperty& operator=(JProperty&& other) noexcept = default;
+    ~JProperty() override = default;
+
+    [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Property; }
+
+    /// The property's name.
+    [[nodiscard]] const std::string& Name() const noexcept { return name_; }
+
+    /// The property's value.
+    [[nodiscard]] JToken& Value() noexcept { return *children().front(); }
+    [[nodiscard]] const JToken& Value() const noexcept { return *children().front(); }
+
+    /// Replaces the value.
+    void Value(const JToken& value) { replace_child(0, take(value)); }
+    void Value(JToken&& value) { replace_child(0, take(std::move(value))); }
+    void Value(std::unique_ptr<JToken> value) { replace_child(0, take(std::move(value))); }
+    template <json_value_source V>
+    void Value(V&& value) {
+        Value(JValue(std::forward<V>(value)));
+    }
+
+private:
+    friend class JObject;
+
+    [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JProperty>(*this); }
+    [[nodiscard]] std::unique_ptr<JToken> move_out() override {
+        return std::make_unique<JProperty>(std::move(*this));
+    }
+    void validate(const JToken& item) const override;
+    [[nodiscard]] std::string_view class_name() const noexcept override { return "JProperty"; }
+
+    std::string name_;
+};
+
+/// A JSON array.
+class JArray : public JContainer {
+public:
+    JArray() = default;
+    JArray(const JArray& other) = default;
+    JArray(JArray&& other) noexcept = default;
+    JArray& operator=(const JArray& other) = default;
+    JArray& operator=(JArray&& other) noexcept = default;
+    ~JArray() override = default;
+
+    [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Array; }
+
+    /// The item at `index`. Throws std::out_of_range past the end.
+    [[nodiscard]] JToken& operator[](std::size_t index);
+    [[nodiscard]] const JToken& operator[](std::size_t index) const;
+
+    /// Adds an item at the end: `item` itself when it is moved in and has
+    /// no parent, otherwise a copy.
+    void Add(const JToken& item) { insert_child(Count(), take(item)); }
+    void Add(JToken&& item) { insert_child(Count(), take(std::move(item))); }
+    void Add(std::unique_ptr<JToken> item) { insert_child(Count(), take(std::move(item))); }
+    template <json_value_source V>
+    void Add(V&& value) {
+        Add(JValue(std::forward<V>(value)));
+    }
+
+private:
+    [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JArray>(*this); }
+    [[nodiscard]] std::unique_ptr<JToken> move_out() override { return std::make_unique<JArray>(std::move(*this)); }
+    [[nodiscard]] std::string_view class_name() const noexcept override { return "JArray"; }
+};
+
+/// A JSON object: properties in the order they were added, found by name.
+class JObject : public JContainer {
+public:
+    using property_iterator = child_iterator<JProperty, std::vector<std::unique_ptr<JToken>>::const_iterator>;
+    using const_property_iterator =
+        child_iterator<const JProperty, std::vector<std::unique_ptr<JToken>>::const_iterator>;
+
+    JObject() = default;
+    JObject(const JObject& other);
+    JObject(JObject&& other) noexcept;
+    JObject& operator=(const JObject& other);
+    JObject& operator=(JObject&& other) noexcept;
+    ~JObject() override = default;
+
+    [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Object; }
+
+    /// Adds a property. Throws std::invalid_argument if one with the same
+    /// name exists.
+    void Add(const JProperty& property) { add_property(take(property)); }
+    void Add(JProperty&& property) { add_property(take(std::move(property))); }
+    void Add(std::string name, const JToken& value) { Add(JProperty(std::move(name), value)); }
+    void Add(std::string name, JToken&& value) { Add(JProperty(std::move(name), std::move(value))); }
+    template <json_value_source V>
+    void Add(std::string name, V&& value) {
+        Add(JProperty(std::move(name), JValue(std::forward<V>(value))));
+    }
+
+    /// The property with this name (matched exactly), or null.
+    [[nodiscard]] JProperty* Property(std::string_view name) noexcept;
+    [[nodiscard]] const JProperty* Property(std::string_view name) const noexcept;
+
+    /// The value of the property with this name, or null.
+    [[nodiscard]] JToken* GetValue(std::string_view name) noexcept;
+    [[nodiscard]] const JToken* GetValue(std::string_view name) const noexcept;
+
+    /// Whether there is a property with this name.
+    [[nodiscard]] bool ContainsKey(std::string_view name) const noexcept { return Property(name) != nullptr; }
+
+    /// The properties, in order.
+    [[nodiscard]] std::ranges::subrange<property_iterator> Properties() noexcept {
+        return {property_iterator(children().cbegin()), property_iterator(children().cend())};
+    }
+    [[nodiscard]] std::ranges::subrange<const_property_iterator> Properties() const noexcept {
+        return {const_property_iterator(children().cbegin()), const_property_iterator(children().cend())};
+    }
+
+private:
+    struct name_hash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view name) const noexcept { return std::hash<std::string_view>{}(name); }
+    };
+
+    void add_property(std::unique_ptr<JToken> property);
+    void rebuild_index();
+    [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JObject>(*this); }
+    [[nodiscard]] std::unique_ptr<JToken> move_out() override { return std::make_unique<JObject>(std::move(*this)); }
+    /// Add only takes properties, so any child is one.
+    void validate(const JToken&) const override {}
+    [[nodiscard]] std::string_view class_name() const noexcept override { return "JObject"; }
+
+    std::unordered_map<std::string, JProperty*, name_hash, std::equal_to<>> index_;
+};
+
+} // namespace reflect_json
