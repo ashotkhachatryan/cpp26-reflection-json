@@ -1,8 +1,11 @@
+#include <reflect_json/core/detail/json_position.hpp>
 #include <reflect_json/dom/jtoken.hpp>
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace reflect_json {
 
@@ -62,6 +65,174 @@ const JToken& JToken::Root() const noexcept {
         token = token->parent_;
     }
     return *token;
+}
+
+namespace {
+
+/// Whether a node is a container.
+bool is_container(const JToken& token) noexcept {
+    const JTokenType type = token.Type();
+    return type == JTokenType::Object || type == JTokenType::Array || type == JTokenType::Property ||
+           type == JTokenType::Constructor;
+}
+
+/// The index of `token` among its parent's children.
+std::size_t index_in(const JContainer& parent, const JToken& token) noexcept {
+    std::size_t index = 0;
+    for (const JToken& child : parent) {
+        if (&child == &token) {
+            break;
+        }
+        ++index;
+    }
+    return index;
+}
+
+/// The sibling `offset` places from `token`, or null.
+const JToken* sibling(const JToken& token, std::ptrdiff_t offset) noexcept {
+    const JContainer* parent = token.Parent();
+    if (parent == nullptr) {
+        return nullptr;
+    }
+    const auto index = static_cast<std::ptrdiff_t>(index_in(*parent, token)) + offset;
+    if (index < 0 || index >= static_cast<std::ptrdiff_t>(parent->Count())) {
+        return nullptr;
+    }
+    return &parent->begin()[index];
+}
+
+} // namespace
+
+JToken* JToken::Next() noexcept { return const_cast<JToken*>(sibling(*this, 1)); }
+const JToken* JToken::Next() const noexcept { return sibling(*this, 1); }
+JToken* JToken::Previous() noexcept { return const_cast<JToken*>(sibling(*this, -1)); }
+const JToken* JToken::Previous() const noexcept { return sibling(*this, -1); }
+
+std::string JToken::Path() const {
+    std::vector<detail::json_position> positions;
+    const JToken* previous = nullptr;
+    for (const JToken* current = this; current != nullptr; current = current->Parent()) {
+        if (current->Type() == JTokenType::Property) {
+            detail::json_position position(detail::container_type::object);
+            position.property_name = static_cast<const JProperty*>(current)->Name();
+            positions.push_back(std::move(position));
+        } else if (current->Type() == JTokenType::Array && previous != nullptr) {
+            detail::json_position position(detail::container_type::array);
+            position.position = static_cast<int>(index_in(static_cast<const JContainer&>(*current), *previous));
+            positions.push_back(std::move(position));
+        }
+        previous = current;
+    }
+    std::reverse(positions.begin(), positions.end());
+    return detail::build_path(positions, nullptr);
+}
+
+JToken::children_range JToken::Children() noexcept {
+    if (!is_container(*this)) {
+        return {};
+    }
+    auto& container = static_cast<JContainer&>(*this);
+    return {container.begin(), container.end()};
+}
+
+JToken::const_children_range JToken::Children() const noexcept {
+    if (!is_container(*this)) {
+        return {};
+    }
+    const auto& container = static_cast<const JContainer&>(*this);
+    return {container.begin(), container.end()};
+}
+
+std::generator<JToken&> JToken::Descendants() {
+    for (JToken& child : Children()) {
+        co_yield child;
+        for (JToken& below : child.Descendants()) {
+            co_yield below;
+        }
+    }
+}
+
+std::generator<const JToken&> JToken::Descendants() const {
+    for (const JToken& child : Children()) {
+        co_yield child;
+        for (const JToken& below : child.Descendants()) {
+            co_yield below;
+        }
+    }
+}
+
+std::generator<JToken&> JToken::DescendantsAndSelf() {
+    co_yield *this;
+    for (JToken& below : Descendants()) {
+        co_yield below;
+    }
+}
+
+std::generator<const JToken&> JToken::DescendantsAndSelf() const {
+    co_yield *this;
+    for (const JToken& below : Descendants()) {
+        co_yield below;
+    }
+}
+
+std::generator<JToken&> JToken::Ancestors() {
+    for (JToken* current = parent_; current != nullptr; current = current->parent_) {
+        co_yield *current;
+    }
+}
+
+std::generator<const JToken&> JToken::Ancestors() const {
+    for (const JToken* current = parent_; current != nullptr; current = current->parent_) {
+        co_yield *current;
+    }
+}
+
+std::generator<JToken&> JToken::AncestorsAndSelf() {
+    for (JToken* current = this; current != nullptr; current = current->parent_) {
+        co_yield *current;
+    }
+}
+
+std::generator<const JToken&> JToken::AncestorsAndSelf() const {
+    for (const JToken* current = this; current != nullptr; current = current->parent_) {
+        co_yield *current;
+    }
+}
+
+std::generator<JToken&> JToken::AfterSelf() {
+    for (JToken* current = Next(); current != nullptr; current = current->Next()) {
+        co_yield *current;
+    }
+}
+
+std::generator<const JToken&> JToken::AfterSelf() const {
+    for (const JToken* current = Next(); current != nullptr; current = current->Next()) {
+        co_yield *current;
+    }
+}
+
+std::generator<JToken&> JToken::BeforeSelf() {
+    if (parent_ == nullptr) {
+        co_return;
+    }
+    for (JToken& sibling : *parent_) {
+        if (&sibling == this) {
+            co_return;
+        }
+        co_yield sibling;
+    }
+}
+
+std::generator<const JToken&> JToken::BeforeSelf() const {
+    if (parent_ == nullptr) {
+        co_return;
+    }
+    for (const JToken& sibling : static_cast<const JContainer&>(*parent_)) {
+        if (&sibling == this) {
+            co_return;
+        }
+        co_yield sibling;
+    }
 }
 
 std::string_view class_name_of(const JToken& token) noexcept {

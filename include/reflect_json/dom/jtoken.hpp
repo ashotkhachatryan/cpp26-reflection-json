@@ -8,6 +8,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <generator>
 #include <iterator>
 #include <memory>
 #include <ranges>
@@ -81,6 +82,52 @@ namespace detail {
 class token_loader;
 }
 
+/// Iterates over the children of a container as `Item&`.
+template <typename Item, typename Base>
+class child_iterator {
+public:
+    using iterator_category = std::random_access_iterator_tag;
+    using iterator_concept = std::random_access_iterator_tag;
+    using value_type = std::remove_cv_t<Item>;
+    using difference_type = std::ptrdiff_t;
+    using reference = Item&;
+
+    child_iterator() = default;
+    explicit child_iterator(Base base) : base_(base) {}
+
+    reference operator*() const { return static_cast<Item&>(**base_); }
+    Item* operator->() const { return &**this; }
+    reference operator[](difference_type n) const { return static_cast<Item&>(*base_[n]); }
+    child_iterator& operator++() {
+        ++base_;
+        return *this;
+    }
+    child_iterator operator++(int) { return child_iterator(base_++); }
+    child_iterator& operator--() {
+        --base_;
+        return *this;
+    }
+    child_iterator operator--(int) { return child_iterator(base_--); }
+    child_iterator& operator+=(difference_type n) {
+        base_ += n;
+        return *this;
+    }
+    child_iterator& operator-=(difference_type n) {
+        base_ -= n;
+        return *this;
+    }
+    friend child_iterator operator+(child_iterator i, difference_type n) { return i += n; }
+    friend child_iterator operator+(difference_type n, child_iterator i) { return i += n; }
+    friend child_iterator operator-(child_iterator i, difference_type n) { return i -= n; }
+    friend difference_type operator-(const child_iterator& a, const child_iterator& b) { return a.base_ - b.base_; }
+    friend bool operator==(const child_iterator&, const child_iterator&) = default;
+    friend auto operator<=>(const child_iterator&, const child_iterator&) = default;
+
+private:
+    Base base_{};
+};
+
+
 /// A node of a JSON document: an object, array, property or value.
 ///
 /// Nodes in a document are owned by their parent and have exactly one.
@@ -103,6 +150,46 @@ public:
     /// The top-most ancestor, or this node if it has no parent.
     [[nodiscard]] JToken& Root() noexcept;
     [[nodiscard]] const JToken& Root() const noexcept;
+
+    /// The children of a container, in order.
+    using children_range =
+        std::ranges::subrange<child_iterator<JToken, std::vector<std::unique_ptr<JToken>>::const_iterator>>;
+    using const_children_range =
+        std::ranges::subrange<child_iterator<const JToken, std::vector<std::unique_ptr<JToken>>::const_iterator>>;
+
+    /// The next node in the parent, or null.
+    [[nodiscard]] JToken* Next() noexcept;
+    [[nodiscard]] const JToken* Next() const noexcept;
+    /// The previous node in the parent, or null.
+    [[nodiscard]] JToken* Previous() noexcept;
+    [[nodiscard]] const JToken* Previous() const noexcept;
+
+    /// The path from the root to this node, such as `items[2].name`.
+    [[nodiscard]] std::string Path() const;
+
+    /// The children: a container's items, properties or value; nothing for
+    /// a JValue.
+    [[nodiscard]] children_range Children() noexcept;
+    [[nodiscard]] const_children_range Children() const noexcept;
+
+    /// Every node below this one, depth first, in document order.
+    [[nodiscard]] std::generator<JToken&> Descendants();
+    [[nodiscard]] std::generator<const JToken&> Descendants() const;
+    /// This node, then Descendants().
+    [[nodiscard]] std::generator<JToken&> DescendantsAndSelf();
+    [[nodiscard]] std::generator<const JToken&> DescendantsAndSelf() const;
+    /// The parent, its parent, and so on up to the root.
+    [[nodiscard]] std::generator<JToken&> Ancestors();
+    [[nodiscard]] std::generator<const JToken&> Ancestors() const;
+    /// This node, then Ancestors().
+    [[nodiscard]] std::generator<JToken&> AncestorsAndSelf();
+    [[nodiscard]] std::generator<const JToken&> AncestorsAndSelf() const;
+    /// The nodes after this one in its parent.
+    [[nodiscard]] std::generator<JToken&> AfterSelf();
+    [[nodiscard]] std::generator<const JToken&> AfterSelf() const;
+    /// The nodes before this one in its parent.
+    [[nodiscard]] std::generator<JToken&> BeforeSelf();
+    [[nodiscard]] std::generator<const JToken&> BeforeSelf() const;
 
     /// A copy of this node and everything below it, without a parent.
     [[nodiscard]] std::unique_ptr<JToken> DeepClone() const { return clone(); }
@@ -254,51 +341,6 @@ private:
 class JRaw : public JValue {
 public:
     explicit JRaw(std::string rawJson) : JValue(JTokenType::Raw, std::move(rawJson)) {}
-};
-
-/// Iterates over the children of a container as `Item&`.
-template <typename Item, typename Base>
-class child_iterator {
-public:
-    using iterator_category = std::random_access_iterator_tag;
-    using iterator_concept = std::random_access_iterator_tag;
-    using value_type = std::remove_cv_t<Item>;
-    using difference_type = std::ptrdiff_t;
-    using reference = Item&;
-
-    child_iterator() = default;
-    explicit child_iterator(Base base) : base_(base) {}
-
-    reference operator*() const { return static_cast<Item&>(**base_); }
-    Item* operator->() const { return &**this; }
-    reference operator[](difference_type n) const { return static_cast<Item&>(*base_[n]); }
-    child_iterator& operator++() {
-        ++base_;
-        return *this;
-    }
-    child_iterator operator++(int) { return child_iterator(base_++); }
-    child_iterator& operator--() {
-        --base_;
-        return *this;
-    }
-    child_iterator operator--(int) { return child_iterator(base_--); }
-    child_iterator& operator+=(difference_type n) {
-        base_ += n;
-        return *this;
-    }
-    child_iterator& operator-=(difference_type n) {
-        base_ -= n;
-        return *this;
-    }
-    friend child_iterator operator+(child_iterator i, difference_type n) { return i += n; }
-    friend child_iterator operator+(difference_type n, child_iterator i) { return i += n; }
-    friend child_iterator operator-(child_iterator i, difference_type n) { return i -= n; }
-    friend difference_type operator-(const child_iterator& a, const child_iterator& b) { return a.base_ - b.base_; }
-    friend bool operator==(const child_iterator&, const child_iterator&) = default;
-    friend auto operator<=>(const child_iterator&, const child_iterator&) = default;
-
-private:
-    Base base_{};
 };
 
 /// A node with children: JObject, JArray and JProperty.
