@@ -77,6 +77,10 @@ public:
     /// The path of the current token, such as `items[2].name`.
     [[nodiscard]] std::string Path() const;
 
+    /// The quote character of the last string or property name read, or
+    /// `'\0'` before the first one.
+    [[nodiscard]] char QuoteChar() const noexcept { return quote_char_; }
+
     /// The most nested containers allowed before Read() throws a
     /// JsonReaderException, or no limit. The default is 64.
     [[nodiscard]] std::optional<int> MaxDepth() const noexcept { return max_depth_; }
@@ -109,6 +113,12 @@ protected:
     /// The reader's current state.
     [[nodiscard]] State CurrentState() const noexcept { return current_state_; }
 
+    /// Sets the state directly, e.g. to Finished at the end of the input.
+    void CurrentState(State state) noexcept { current_state_ = state; }
+
+    /// Sets QuoteChar.
+    void QuoteChar(char quote) noexcept { quote_char_ = quote; }
+
     /// Sets the current token and value and updates depth, path and state.
     ///
     /// A `PropertyName` value must be a `std::string`. When `updateIndex` is
@@ -139,6 +149,7 @@ private:
     std::optional<int> max_depth_ = 64;
     bool has_exceeded_max_depth_ = false;
     bool support_multiple_content_ = false;
+    char quote_char_ = '\0';
 };
 
 } // namespace reflect_json

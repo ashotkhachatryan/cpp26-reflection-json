@@ -1,0 +1,67 @@
+// Reads JSON text token by token.
+#pragma once
+
+#include <reflect_json/core/json_reader.hpp>
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+namespace reflect_json {
+
+/// Reads JSON from text in memory, one token at a time.
+///
+/// The text must stay alive while the reader uses it. Strings must be UTF-8.
+///
+/// The reader is strict for now: it accepts RFC 8259 JSON only. Newtonsoft's
+/// lenient extensions (comments, single quotes, trailing commas and others)
+/// come with M7. Where Newtonsoft's reader returns false at an unexpected end
+/// of input, this one throws.
+///
+/// LineNumber() and LinePosition() count like .NET: positions are in UTF-16
+/// code units, so a character outside the Basic Multilingual Plane counts 2.
+class JsonTextReader : public JsonReader {
+public:
+    /// Creates a reader over `json`. The text is not copied.
+    explicit JsonTextReader(std::string_view json) noexcept : text_(json) {}
+
+    /// Reads the next token. Returns false at the end of the input.
+    /// Throws JsonReaderException for invalid JSON.
+    bool Read() override;
+
+    /// Always true: the reader knows where it is in the text.
+    [[nodiscard]] bool HasLineInfo() const noexcept override { return true; }
+
+    /// The current 1-based line. 0 before reading starts.
+    [[nodiscard]] int LineNumber() const noexcept override;
+
+    /// The number of characters read on the current line, in UTF-16 code units.
+    [[nodiscard]] int LinePosition() const noexcept override;
+
+private:
+    bool parse_value();
+    bool parse_object();
+    bool parse_property();
+    bool parse_post_value();
+    void parse_string();
+    std::string read_string(char quote);
+    void parse_literal(std::string_view literal, JsonToken token, TokenValue value,
+                       std::string_view error);
+    [[nodiscard]] bool is_separator(char c) const noexcept;
+    void eat_whitespace();
+    void process_line_feed();
+    void process_carriage_return();
+    [[nodiscard]] bool at_end() const noexcept { return pos_ >= text_.size(); }
+    /// The character at `pos` for an error message: its UTF-8 text, or a
+    /// `\uXXXX` escape for a control character (a NUL would end `what()`).
+    [[nodiscard]] std::string character_at(std::size_t pos) const;
+    [[noreturn]] void throw_unexpected_character(std::size_t pos) const;
+    [[noreturn]] void throw_unexpected_end() const;
+
+    std::string_view text_;
+    std::size_t pos_ = 0;
+    std::size_t line_start_ = 0;
+    int line_number_ = 1;
+};
+
+} // namespace reflect_json
