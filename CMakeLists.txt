@@ -42,6 +42,12 @@ target_include_directories(reflect_json INTERFACE
 target_compile_options(reflect_json INTERFACE -freflection)
 target_link_libraries(reflect_json INTERFACE reflect_json_core)
 
+option(REFLECT_JSON_BUILD_EXAMPLES "Build the reflect_json examples" ON)
+if(REFLECT_JSON_BUILD_EXAMPLES)
+  add_executable(reflect_json_example examples/main.cpp)
+  target_link_libraries(reflect_json_example PRIVATE reflect_json reflect_json_warnings)
+endif()
+
 option(REFLECT_JSON_BUILD_TESTS "Build the reflect_json tests" ON)
 if(REFLECT_JSON_BUILD_TESTS)
   include(FetchContent)

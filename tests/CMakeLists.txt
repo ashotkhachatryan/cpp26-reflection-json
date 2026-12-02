@@ -48,3 +48,10 @@ add_compile_fail_test(deserialize_raw_pointer compile_fail/deserialize_raw_point
   "raw pointers can't be deserialized")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
+
+if(TARGET reflect_json_example)
+  # The example must run and reach its last line.
+  add_test(NAME example COMMAND reflect_json_example)
+  set_tests_properties(example PROPERTIES
+    PASS_REGULAR_EXPRESSION "Expected error: Could not convert string to integer: old\\. Path 'Age'")
+endif()
