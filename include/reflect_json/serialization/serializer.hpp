@@ -95,6 +95,10 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
         if (property.resolved_null_value_handling(context) == NullValueHandling::Ignore && property.is_null(&value)) {
             continue;
         }
+        if (has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Ignore) &&
+            property.equals_default(&value)) {
+            continue;
+        }
         writer.WritePropertyName(property.property_name);
         property.write(writer, &value, context);
     }
@@ -215,6 +219,14 @@ public:
     [[nodiscard]] reflect_json::NullValueHandling NullValueHandling() const noexcept { return null_value_handling_; }
     void NullValueHandling(reflect_json::NullValueHandling value) noexcept { null_value_handling_ = value; }
 
+    /// How members equal to their default value are written and read. The
+    /// default is DefaultValueHandling::Include; a member's JsonProperty
+    /// setting wins.
+    [[nodiscard]] reflect_json::DefaultValueHandling DefaultValueHandling() const noexcept {
+        return default_value_handling_;
+    }
+    void DefaultValueHandling(reflect_json::DefaultValueHandling value) noexcept { default_value_handling_ = value; }
+
     /// Whether Deserialize throws if anything but comments follows the
     /// value. The default is false.
     [[nodiscard]] bool CheckAdditionalContent() const noexcept { return check_additional_content_.value_or(false); }
@@ -304,11 +316,14 @@ private:
         if (settings.NullValueHandling) {
             null_value_handling_ = *settings.NullValueHandling;
         }
+        if (settings.DefaultValueHandling) {
+            default_value_handling_ = *settings.DefaultValueHandling;
+        }
     }
 
     /// The settings as the read and write functions see them.
     [[nodiscard]] detail::serialization_context context() const noexcept {
-        return {.null_value_handling = null_value_handling_};
+        return {.null_value_handling = null_value_handling_, .default_value_handling = default_value_handling_};
     }
 
     template <typename T>
@@ -365,6 +380,7 @@ private:
     detail::setting<std::optional<int>> max_depth_;
     std::optional<bool> check_additional_content_;
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
+    reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;
 };
 
 } // namespace reflect_json

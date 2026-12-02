@@ -32,6 +32,11 @@ struct JsonSerializerSettings {
     /// Whether null values are written, and read into members. Unset means
     /// NullValueHandling::Include. A member's JsonProperty setting wins.
     std::optional<reflect_json::NullValueHandling> NullValueHandling = {};
+
+    /// How members equal to their default value are written and read.
+    /// Unset means DefaultValueHandling::Include. A member's JsonProperty
+    /// setting wins.
+    std::optional<reflect_json::DefaultValueHandling> DefaultValueHandling = {};
 };
 
 namespace detail {
@@ -40,7 +45,13 @@ namespace detail {
 /// functions see them.
 struct serialization_context {
     reflect_json::NullValueHandling null_value_handling = reflect_json::NullValueHandling::Include;
+    reflect_json::DefaultValueHandling default_value_handling = reflect_json::DefaultValueHandling::Include;
 };
+
+/// Whether `value` includes `flag` (Ignore or Populate).
+constexpr bool has_flag(DefaultValueHandling value, DefaultValueHandling flag) noexcept {
+    return (static_cast<int>(value) & static_cast<int>(flag)) == static_cast<int>(flag);
+}
 
 /// The function behind JsonConvert::DefaultSettings(); empty by default.
 inline std::function<JsonSerializerSettings()>& default_settings() {

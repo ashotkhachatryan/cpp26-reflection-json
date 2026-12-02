@@ -14,6 +14,9 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace reflect_json::detail {
@@ -50,11 +53,22 @@ struct runtime_property {
     /// Whether the member of the object at `object` holds null: an empty
     /// optional or smart pointer. Always false for other types.
     bool (*is_null)(const void* object) = nullptr;
+    /// Whether the member of the object at `object` equals its default
+    /// value. Always false for types without `==`.
+    bool (*equals_default)(const void* object) = nullptr;
+    /// Sets the member of the object at `object` to its default value.
+    void (*set_default)(void* object) = nullptr;
 
     /// The NullValueHandling for this property: its own, else the call's.
     [[nodiscard]] reflect_json::NullValueHandling
     resolved_null_value_handling(const serialization_context& context) const noexcept {
         return null_value_handling.value_or(context.null_value_handling);
+    }
+
+    /// The DefaultValueHandling for this property: its own, else the call's.
+    [[nodiscard]] reflect_json::DefaultValueHandling
+    resolved_default_value_handling(const serialization_context& context) const noexcept {
+        return default_value_handling.value_or(context.default_value_handling);
     }
 };
 
@@ -113,6 +127,103 @@ bool member_is_null(const void* object) {
     }
 }
 
+/// The member's DefaultValue annotation, or a null reflection.
+consteval std::meta::info default_value_annotation(std::meta::info member) {
+    for (const std::meta::info annotation : std::meta::annotations_of(member)) {
+        const std::meta::info type = std::meta::remove_cv(std::meta::type_of(annotation));
+        if (std::meta::has_template_arguments(type) && std::meta::template_of(type) == ^^DefaultValue) {
+            return annotation;
+        }
+    }
+    return {};
+}
+
+/// The default value of member I of T: its DefaultValue annotation's value
+/// converted to the member's type, or else the type's value-initialized
+/// value.
+template <typename T, std::size_t I>
+const auto& member_default() {
+    constexpr std::meta::info member = object_contract<T>::members[I];
+    using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+    constexpr std::meta::info annotation = default_value_annotation(member);
+    if constexpr (annotation == std::meta::info{}) {
+        static const M value{};
+        return value;
+    } else {
+        using A = std::remove_cv_t<typename[:std::meta::type_of(annotation):]>;
+        static const M value = M(std::meta::extract<A>(annotation).Value);
+        return value;
+    }
+}
+
+/// Whether values of M can be compared with `==` all the way down. Library
+/// containers declare `==` even when their elements have none, so ranges,
+/// pairs and tuples are checked element by element.
+template <typename M>
+consteval bool deeply_equality_comparable() {
+    if constexpr (!std::equality_comparable<M>) {
+        return false;
+    } else if constexpr (std::ranges::range<M>) {
+        return deeply_equality_comparable<std::remove_cv_t<std::ranges::range_value_t<M>>>();
+    } else if constexpr (requires { std::tuple_size<M>::value; }) {
+        return []<std::size_t... K>(std::index_sequence<K...>) {
+            return (deeply_equality_comparable<std::remove_cv_t<std::tuple_element_t<K, M>>>() && ...);
+        }(std::make_index_sequence<std::tuple_size_v<M>>());
+    } else if constexpr (requires { typename M::value_type; } && requires(const M& m) { *m; }) {
+        // std::optional, where it isn't a range.
+        return deeply_equality_comparable<typename M::value_type>();
+    } else {
+        return true;
+    }
+}
+
+/// Whether member I of the T at `object` equals its default value.
+template <typename T, std::size_t I>
+bool member_equals_default(const void* object) {
+    constexpr std::meta::info member = object_contract<T>::members[I];
+    using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+    if constexpr (deeply_equality_comparable<M>()) {
+        const M& current = static_cast<const T*>(object)->[:member:];
+        return current == member_default<T, I>();
+    } else {
+        return false;
+    }
+}
+
+/// Copies `value` into `target`, element by element for C arrays.
+template <typename M>
+void assign_copy(M& target, const M& value) {
+    if constexpr (std::is_array_v<M>) {
+        for (std::size_t i = 0; i < std::extent_v<M>; ++i) {
+            assign_copy(target[i], value[i]);
+        }
+    } else {
+        target = value;
+    }
+}
+
+/// Sets member I of the T at `object` to its default value. Members that
+/// can't be read into are left alone.
+template <typename T, std::size_t I>
+void set_member_default(void* object) {
+    constexpr std::meta::info member = object_contract<T>::members[I];
+    using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+    if constexpr (is_writable_member(member)) {
+        T& target = *static_cast<T*>(object);
+        if constexpr (std::is_array_v<M> || std::is_copy_assignable_v<M>) {
+            if constexpr (std::meta::is_bit_field(member)) {
+                target.[:member:] = member_default<T, I>();
+            } else {
+                assign_copy(target.[:member:], member_default<T, I>());
+            }
+        } else {
+            static_assert(default_value_annotation(member) == std::meta::info{},
+                          "reflect_json: DefaultValue needs a member type that can be copied");
+            target.[:member:] = M{};
+        }
+    }
+}
+
 /// Builds the runtime contract of T from its compile-time contract.
 template <typename T>
 runtime_object_contract make_runtime_contract() {
@@ -142,6 +253,8 @@ runtime_object_contract make_runtime_contract() {
         property.write = &write_member<T, index>;
         property.read = &read_member<T, index>;
         property.is_null = &member_is_null<T, index>;
+        property.equals_default = &member_equals_default<T, index>;
+        property.set_default = &set_member_default<T, index>;
         properties.push_back(std::move(property));
     }
     return runtime_object_contract(std::move(properties));

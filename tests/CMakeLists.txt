@@ -22,6 +22,7 @@ add_executable(reflect_json_tests
   core/json_writer_test.cpp
   serialization/annotations_test.cpp
   serialization/contract_test.cpp
+  serialization/default_value_handling_test.cpp
   serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
   serialization/null_value_handling_test.cpp

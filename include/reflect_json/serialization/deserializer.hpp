@@ -255,7 +255,9 @@ void read_enum(JsonReader& reader, E& out) {
 /// A property name and the index of its member in the contract.
 /// Reads the value after a property name into member I of the T at
 /// `object`. A null is skipped when the property's NullValueHandling is
-/// Ignore, leaving the member as it is.
+/// Ignore, and a primitive value equal to the member's default is skipped
+/// when its DefaultValueHandling is Ignore without Populate; either leaves
+/// the member as it is.
 template <typename T, std::size_t I>
 void read_member(JsonReader& reader, void* object, const runtime_property& property,
                  const serialization_context& context) {
@@ -274,6 +276,18 @@ void read_member(JsonReader& reader, void* object, const runtime_property& prope
             return;
         }
         T& target = *static_cast<T*>(object);
+        if constexpr (deeply_equality_comparable<M>() && std::is_move_assignable_v<M> && !std::is_array_v<M>) {
+            const DefaultValueHandling handling = property.resolved_default_value_handling(context);
+            if (has_flag(handling, DefaultValueHandling::Ignore) && !has_flag(handling, DefaultValueHandling::Populate) &&
+                token != JsonToken::StartObject && token != JsonToken::StartArray) {
+                M value{};
+                read_current(reader, value, context);
+                if (!(value == member_default<T, I>())) {
+                    target.[:member:] = std::move(value);
+                }
+                return;
+            }
+        }
         if constexpr (std::meta::is_bit_field(member)) {
             // A bit-field can't bind to a reference: read into a temporary.
             M value{};
@@ -297,12 +311,29 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         }
         throw_conversion_error<T>(reader);
     }
+    const runtime_object_contract& contract = runtime_contract_of<T>();
+    const auto& properties = contract.properties();
+    // Which properties the JSON has, kept only when some property sets
+    // missing members to their default.
+    const bool track_presence = std::ranges::any_of(properties, [&](const runtime_property& property) {
+        return has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate);
+    });
+    std::vector<bool> present(track_presence ? properties.size() : 0);
     while (read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
+            for (std::size_t i = 0; i < present.size(); ++i) {
+                if (!present[i] &&
+                    has_flag(properties[i].resolved_default_value_handling(context), DefaultValueHandling::Populate)) {
+                    properties[i].set_default(&out);
+                }
+            }
             return;
         }
         const auto& name = std::get<std::string>(reader.Value());
-        if (const runtime_property* property = runtime_contract_of<T>().find(name)) {
+        if (const runtime_property* property = contract.find(name)) {
+            if (track_presence) {
+                present[static_cast<std::size_t>(property - properties.data())] = true;
+            }
             property->read(reader, &out, *property, context);
         } else {
             // Properties without a member are skipped.
