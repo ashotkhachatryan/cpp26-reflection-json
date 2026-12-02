@@ -6,6 +6,7 @@
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/serialization/contract.hpp>
+#include <reflect_json/serialization/runtime_contract.hpp>
 #include <reflect_json/serialization/type_category.hpp>
 
 #include <algorithm>
@@ -202,13 +203,6 @@ void read_integer(JsonReader& reader, T& out) {
     throw_conversion_error<T>(reader);
 }
 
-inline bool equals_ignoring_ascii_case(std::string_view a, std::string_view b) noexcept {
-    return std::ranges::equal(a, b, [](char x, char y) {
-        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
-        return lower(x) == lower(y);
-    });
-}
-
 /// An enumerator's value and name, in a form that can reach runtime code.
 template <typename E>
 struct enum_entry {
@@ -259,49 +253,12 @@ void read_enum(JsonReader& reader, E& out) {
 }
 
 /// A property name and the index of its member in the contract.
-struct name_entry {
-    const char* name;
-    std::size_t length;
-    std::size_t index;
-};
-
-/// The members' names sorted, for a binary search.
-template <typename T>
-inline constexpr auto sorted_member_names = [] consteval {
-    std::vector<name_entry> entries;
-    std::size_t index = 0;
-    for (const std::meta::info member : object_contract<T>::members) {
-        const std::string_view name = property_name_of(member);
-        entries.push_back({std::define_static_string(name), name.size(), index++});
-    }
-    std::ranges::sort(entries, [](const name_entry& a, const name_entry& b) {
-        return std::string_view(a.name, a.length) < std::string_view(b.name, b.length);
-    });
-    return std::define_static_array(entries);
-}();
-
-/// The index of the member for a property name: an exact match first,
-/// then one that differs only in ASCII case.
-template <typename T>
-std::optional<std::size_t> find_member(std::string_view name) {
-    constexpr auto& entries = sorted_member_names<T>;
-    const auto it = std::ranges::lower_bound(entries, name, {},
-                                             [](const name_entry& e) { return std::string_view(e.name, e.length); });
-    if (it != entries.end() && std::string_view(it->name, it->length) == name) {
-        return it->index;
-    }
-    for (const auto& entry : entries) {
-        if (equals_ignoring_ascii_case(std::string_view(entry.name, entry.length), name)) {
-            return entry.index;
-        }
-    }
-    return std::nullopt;
-}
-
-/// Reads the value after a property name into member I of `object`.
+/// Reads the value after a property name into member I of the T at
+/// `object`.
 template <typename T, std::size_t I>
-void read_member(JsonReader& reader, T& object) {
+void read_member(JsonReader& reader, void* object) {
     constexpr std::meta::info member = object_contract<T>::members[I];
+    T& target = *static_cast<T*>(object);
     if constexpr (!is_writable_member(member)) {
         // Const and reference members are written but never read.
         reader.Skip();
@@ -309,20 +266,11 @@ void read_member(JsonReader& reader, T& object) {
         // A bit-field can't bind to a reference: read into a temporary.
         typename[:std::meta::type_of(member):] value{};
         read_value(reader, value);
-        object.[:member:] = value;
+        target.[:member:] = value;
     } else {
-        read_value(reader, object.[:member:]);
+        read_value(reader, target.[:member:]);
     }
 }
-
-template <typename T>
-using member_reader = void (*)(JsonReader&, T&);
-
-/// A reader function per member, indexed like the contract.
-template <typename T>
-inline constexpr auto member_readers = []<std::size_t... I>(std::index_sequence<I...>) {
-    return std::array<member_reader<T>, sizeof...(I)>{&read_member<T, I>...};
-}(std::make_index_sequence<object_contract<T>::members.size()>());
 
 template <typename T>
 void read_object(JsonReader& reader, T& out) {
@@ -341,8 +289,8 @@ void read_object(JsonReader& reader, T& out) {
             return;
         }
         const auto& name = std::get<std::string>(reader.Value());
-        if (const auto index = find_member<T>(name)) {
-            member_readers<T>[*index](reader, out);
+        if (const runtime_property* property = runtime_contract_of<T>().find(name)) {
+            property->read(reader, &out);
         } else {
             // Properties without a member are skipped.
             reader.Skip();

@@ -74,19 +74,26 @@ std::string key_to_string(const K& key) {
 template <typename T>
 void write_value(JsonWriter& writer, const T& value);
 
+/// Writes member I of the T at `object`.
+template <typename T, std::size_t I>
+void write_member(JsonWriter& writer, const void* object) {
+    constexpr std::meta::info member = object_contract<T>::members[I];
+    const T& value = *static_cast<const T*>(object);
+    if constexpr (std::meta::is_bit_field(member)) {
+        // A bit-field can't bind to a reference.
+        const auto copy = value.[:member:];
+        write_value(writer, copy);
+    } else {
+        write_value(writer, value.[:member:]);
+    }
+}
+
 template <typename T>
 void write_object(JsonWriter& writer, const T& value) {
     writer.WriteStartObject();
-    template for (constexpr std::size_t index : member_indices<T>) {
-        constexpr std::meta::info member = object_contract<T>::members[index];
-        writer.WritePropertyName(property_name_of(member));
-        if constexpr (std::meta::is_bit_field(member)) {
-            // A bit-field can't bind to a reference.
-            const auto copy = value.[:member:];
-            write_value(writer, copy);
-        } else {
-            write_value(writer, value.[:member:]);
-        }
+    for (const runtime_property& property : runtime_contract_of<T>().properties()) {
+        writer.WritePropertyName(property.property_name);
+        property.write(writer, &value);
     }
     writer.WriteEndObject();
 }
