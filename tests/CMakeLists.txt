@@ -26,6 +26,7 @@ add_executable(reflect_json_tests
   serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
   serialization/member_selection_test.cpp
+  serialization/naming_strategy_test.cpp
   serialization/null_value_handling_test.cpp
   serialization/populate_test.cpp
   serialization/required_test.cpp
@@ -57,6 +58,8 @@ add_compile_fail_test(repeated_json_property compile_fail/repeated_json_property
   "the member 'value' of 'Twice' has more than one JsonProperty annotation")
 add_compile_fail_test(renamed_duplicate compile_fail/renamed_duplicate.cpp
   "the JSON property name 'id' is used twice in 'Clash'")
+add_compile_fail_test(naming_collision compile_fail/naming_collision.cpp
+  "the JSON property name 'value' is used twice in 'Clash'")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
 

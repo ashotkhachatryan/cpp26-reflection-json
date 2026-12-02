@@ -19,7 +19,7 @@ consteval std::size_t member_count() {
 
 template <typename T, std::size_t I>
 consteval std::string_view member_name() {
-    return detail::property_name_of(object_contract<T>::members[I]);
+    return object_contract<T>::names[I];
 }
 
 int global = 0;

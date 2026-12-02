@@ -335,11 +335,11 @@ struct member_summary {
     std::size_t offset;
 };
 
-consteval member_summary summarize_member(std::meta::info type, std::meta::info member) {
+consteval member_summary summarize_member(std::meta::info type, std::meta::info member, const char* name) {
     const std::size_t offset = member_offset(type, member);
     const bool shared = offset != no_offset && !std::meta::is_reference_type(std::meta::type_of(member)) &&
                         default_value_annotation(member) == std::meta::info{};
-    return {.name = std::define_static_string(property_name_of(member)),
+    return {.name = name,
             .underlying_name = std::define_static_string(std::meta::identifier_of(member)),
             .annotation = json_property_of(member),
             .writable = is_writable_member(member),
@@ -362,7 +362,7 @@ runtime_object_contract make_runtime_contract() {
     }();
     template for (constexpr std::size_t index : member_indices<T>) {
         constexpr std::meta::info member = object_contract<T>::members[index];
-        constexpr member_summary summary = summarize_member(^^T, member);
+        constexpr member_summary summary = summarize_member(^^T, member, object_contract<T>::names[index]);
         constexpr JsonProperty annotation = summary.annotation;
         runtime_property property;
         property.property_name = summary.name;

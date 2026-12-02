@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/serialization/annotations.hpp>
+#include <reflect_json/serialization/naming_strategy.hpp>
 
 #include <algorithm>
 #include <meta>
@@ -15,12 +16,30 @@
 
 namespace reflect_json::detail {
 
-/// The JSON property name of a member: its JsonProperty PropertyName, or
-/// else its own name.
-consteval std::string_view property_name_of(std::meta::info member) {
+/// The JSON property name of a member under `strategy`: its JsonProperty
+/// PropertyName or its own name, renamed as the strategy says.
+template <typename Strategy>
+consteval std::string property_name_of(const Strategy& strategy, std::meta::info member) {
     const JsonProperty property = json_property_of(member);
-    return property.PropertyName.has_value ? std::string_view(property.PropertyName.value)
-                                           : std::meta::identifier_of(member);
+    if (property.PropertyName.has_value) {
+        return strategy.GetPropertyName(property.PropertyName.value, true);
+    }
+    return strategy.GetPropertyName(std::meta::identifier_of(member), false);
+}
+
+/// The naming strategy T's JsonObject names: a strategy type with its
+/// defaults, or a strategy value from std::meta::reflect_constant; or else
+/// DefaultNamingStrategy.
+template <typename T>
+consteval auto naming_strategy_of() {
+    constexpr std::meta::info strategy = json_object_of(^^T).NamingStrategy;
+    if constexpr (strategy == std::meta::info{}) {
+        return DefaultNamingStrategy{};
+    } else if constexpr (std::meta::is_type(strategy)) {
+        return typename[:strategy:]{};
+    } else {
+        return std::meta::extract<std::remove_cv_t<typename[:std::meta::type_of(strategy):]>>(strategy);
+    }
 }
 
 /// Whether a member is serialized under `mode`. JsonIgnore always leaves it
@@ -67,18 +86,19 @@ consteval std::string copy_to_string(std::string_view text) {
 /// first name two unrelated members share, if any.
 struct member_list {
     std::vector<std::meta::info> members;
+    std::vector<std::string> names;
     std::string duplicate_name;
 };
 
 /// A member hides another with its name when its class derives from the
 /// other's. Two members with one name where neither hides the other are a
 /// duplicate. Sorting by name keeps this O(n log n).
-consteval member_list resolve_member_names(std::vector<std::meta::info> members) {
+consteval member_list resolve_member_names(std::vector<std::meta::info> members, std::vector<std::string> names) {
     // Sort plain (name, index) pairs: a comparator that touched reflections
     // would have to be consteval, which the algorithms don't allow.
     std::vector<std::pair<std::string_view, std::size_t>> sorted;
     for (std::size_t i = 0; i < members.size(); ++i) {
-        sorted.emplace_back(property_name_of(members[i]), i);
+        sorted.emplace_back(names[i], i);
     }
     std::ranges::sort(sorted);
     std::vector<std::size_t> order;
@@ -124,16 +144,24 @@ consteval member_list resolve_member_names(std::vector<std::meta::info> members)
     for (std::size_t i = 0; i < members.size(); ++i) {
         if (!hidden[i]) {
             result.members.push_back(members[i]);
+            result.names.push_back(names[i]);
         }
     }
     return result;
 }
 
-consteval member_list member_list_of(std::meta::info type) {
+/// T's members and their JSON names. The class's own MemberSerialization
+/// and naming strategy apply to its base members too.
+template <typename T>
+consteval member_list member_list_of() {
     std::vector<std::meta::info> members;
-    // The class's own MemberSerialization applies to its base members too.
-    collect_members(type, json_object_of(type).MemberSerialization.value_or(MemberSerialization::OptOut), members);
-    return resolve_member_names(std::move(members));
+    collect_members(^^T, json_object_of(^^T).MemberSerialization.value_or(MemberSerialization::OptOut), members);
+    constexpr auto strategy = naming_strategy_of<T>();
+    std::vector<std::string> names;
+    for (const std::meta::info member : members) {
+        names.push_back(property_name_of(strategy, member));
+    }
+    return resolve_member_names(std::move(members), std::move(names));
 }
 
 /// A message for the first annotation misuse among T's data members, or
@@ -155,21 +183,27 @@ consteval std::string annotation_misuse(std::meta::info type) {
     return {};
 }
 
-template <typename T>
-consteval std::string duplicate_member_message() {
-    return "reflect_json: the JSON property name '" + member_list_of(^^T).duplicate_name + "' is used twice in '" +
-           std::string(std::meta::display_string_of(^^T)) + "'";
+consteval std::string duplicate_member_message(std::meta::info type, const char* name) {
+    return "reflect_json: the JSON property name '" + copy_to_string(name) + "' is used twice in '" +
+           std::string(std::meta::display_string_of(type)) + "'";
 }
 
 /// member_list in a form a constexpr variable can hold.
 struct resolved_members {
     std::span<const std::meta::info> members;
+    std::span<const char* const> names;
     const char* duplicate_name;
 };
 
-consteval resolved_members resolve_members(std::meta::info type) {
-    const member_list list = member_list_of(type);
-    return {std::define_static_array(list.members), std::define_static_string(list.duplicate_name)};
+template <typename T>
+consteval resolved_members resolve_members() {
+    const member_list list = member_list_of<T>();
+    std::vector<const char*> names;
+    for (const std::string& name : list.names) {
+        names.push_back(std::define_static_string(name));
+    }
+    return {std::define_static_array(list.members), std::define_static_array(names),
+            std::define_static_string(list.duplicate_name)};
 }
 
 /// The members of class `T` that the serializer reads and writes.
@@ -180,11 +214,13 @@ template <typename T>
 struct object_contract {
     static_assert(std::is_class_v<T>, "reflect_json: object_contract needs a class type");
     static_assert(annotation_misuse(^^T).empty(), annotation_misuse(^^T));
-    static constexpr resolved_members resolved = resolve_members(^^T);
-    static_assert(resolved.duplicate_name[0] == '\0', duplicate_member_message<T>());
+    static constexpr resolved_members resolved = resolve_members<T>();
+    static_assert(resolved.duplicate_name[0] == '\0', duplicate_member_message(^^T, resolved.duplicate_name));
 
     /// The members, bases first, each class in declaration order.
     static constexpr std::span<const std::meta::info> members = resolved.members;
+    /// Their JSON names, after renaming and naming strategies.
+    static constexpr std::span<const char* const> names = resolved.names;
 };
 
 /// 0, 1, ... for each member of T. Expanding over indices and looking each
