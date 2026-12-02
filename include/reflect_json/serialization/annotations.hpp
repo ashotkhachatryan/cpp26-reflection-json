@@ -48,6 +48,16 @@ struct JsonRequired {};
 /// more than one or has a default constructor too. It must be public.
 struct JsonConstructor {};
 
+/// The name an enumerator is written and read with, in place of its
+/// identifier: `Red [[=EnumMember{.Value = str("red")}]]`.
+struct EnumMember {
+    detail::setting<const char*> Value = {};
+};
+
+/// Marks an enum whose values combine with `|`. Its names are written as
+/// "A, B" by StringEnumConverter.
+struct Flags {};
+
 /// The value a member counts as having by default, for DefaultValueHandling.
 template <typename T>
 struct DefaultValue {
@@ -142,14 +152,58 @@ inline constexpr bool has_type_converter = [] consteval {
     }
 }();
 
+/// Whether Converter converts T through member templates
+/// `WriteJson<T>` and `ReadJson<T>`, as converters for many types do.
+template <typename Converter, typename T>
+concept converts_generically = requires(const Converter& converter, JsonWriter& writer, JsonReader& reader,
+                                        const T& value, const JsonSerializer& serializer) {
+    converter.template WriteJson<T>(writer, value, serializer);
+    { converter.template ReadJson<T>(reader, &value, serializer) } -> std::same_as<T>;
+};
+
+/// A JsonConverter<T> that forwards to a converter for many types.
+template <typename T, typename Converter>
+class generic_converter final : public JsonConverter<T> {
+public:
+    explicit generic_converter(const Converter& converter) : converter_(converter) {}
+    void WriteJson(JsonWriter& writer, const T& value, const JsonSerializer& serializer) const override {
+        converter_.template WriteJson<T>(writer, value, serializer);
+    }
+    T ReadJson(JsonReader& reader, const T* existingValue, const JsonSerializer& serializer) const override {
+        return converter_.template ReadJson<T>(reader, existingValue, serializer);
+    }
+    [[nodiscard]] bool CanRead() const override {
+        if constexpr (requires { converter_.CanRead(); }) {
+            return converter_.CanRead();
+        } else {
+            return true;
+        }
+    }
+    [[nodiscard]] bool CanWrite() const override {
+        if constexpr (requires { converter_.CanWrite(); }) {
+            return converter_.CanWrite();
+        } else {
+            return true;
+        }
+    }
+
+private:
+    const Converter& converter_;
+};
+
 /// The converter named by an annotation, checked to convert T.
 template <typename T, typename Attribute>
 const JsonConverter<T>& converter_from() {
     using Converter = typename converter_of<Attribute>::type;
-    static_assert(std::derived_from<Converter, JsonConverter<T>>,
-                  "reflect_json: a JsonConverterAttribute names a converter that doesn't derive from "
-                  "JsonConverter<T> for the type it is attached to");
-    return converter_of<Attribute>::instance();
+    if constexpr (std::derived_from<Converter, JsonConverter<T>>) {
+        return converter_of<Attribute>::instance();
+    } else {
+        static_assert(converts_generically<Converter, T>,
+                      "reflect_json: a converter annotation names a converter that can't convert the type it is "
+                      "attached to (it must derive from JsonConverter<T>, or have WriteJson<T> and ReadJson<T>)");
+        static const generic_converter<T, Converter> adapter(converter_of<Attribute>::instance());
+        return adapter;
+    }
 }
 
 /// T's own converter.

@@ -151,9 +151,9 @@ TEST_CASE("map keys become property names", "[serialize]") {
     CHECK(JsonConvert::SerializeObject(std::map<std::string_view, int>{{"v", 1}}) == R"({"v":1})");
     CHECK(JsonConvert::SerializeObject(std::map<Color, int>{{Color::Red, 1}, {static_cast<Color>(9), 2}}) ==
           R"({"Red":1,"9":2})");
-    // A value two enumerators share is written as its number.
+    // A value two enumerators share is written with the first one's name.
     CHECK(JsonConvert::SerializeObject(std::map<Alias, int>{{Alias::First, 1}, {Alias::Other, 2}}) ==
-          R"({"1":1,"Other":2})");
+          R"({"First":1,"Other":2})");
 }
 
 TEST_CASE("tuples are objects with Item1, Item2 and so on", "[serialize]") {

@@ -20,6 +20,7 @@ add_executable(reflect_json_tests
   core/json_text_writer_test.cpp
   core/json_token_test.cpp
   core/json_writer_test.cpp
+  converters/string_enum_converter_test.cpp
   serialization/annotations_test.cpp
   serialization/constructor_test.cpp
   serialization/contract_test.cpp
@@ -70,9 +71,11 @@ add_compile_fail_test(ambiguous_constructor compile_fail/ambiguous_constructor.c
 add_compile_fail_test(two_json_constructors compile_fail/two_json_constructors.cpp
   "more than one constructor of 'Twice' is marked JsonConstructor")
 add_compile_fail_test(converter_wrong_type compile_fail/converter_wrong_type.cpp
-  "names a converter that doesn't derive from")
+  "names a converter that can't convert the type it is attached to")
 add_compile_fail_test(item_converter_on_scalar compile_fail/item_converter_on_scalar.cpp
   "JsonItemConverter goes on a member that is a sequence or a map")
+add_compile_fail_test(duplicate_enum_member compile_fail/duplicate_enum_member.cpp
+  "enum name 'Second' already exists on enum 'Twice'")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
 

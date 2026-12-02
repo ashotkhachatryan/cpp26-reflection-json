@@ -6,6 +6,7 @@
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/serialization/contract.hpp>
+#include <reflect_json/serialization/enum_names.hpp>
 #include <reflect_json/serialization/runtime_contract.hpp>
 #include <reflect_json/serialization/type_category.hpp>
 
@@ -252,88 +253,6 @@ void read_integer(JsonReader& reader, T& out) {
         }
     }
     throw_conversion_error<T>(reader);
-}
-
-/// An enumerator's value and name, in a form that can reach runtime code.
-template <typename E>
-struct enum_entry {
-    E value;
-    const char* name;
-};
-
-/// Every enumerator of E, in declaration order.
-template <typename E>
-inline constexpr auto enum_entries = [] consteval {
-    std::vector<enum_entry<E>> entries;
-    for (const std::meta::info e : std::meta::enumerators_of(^^E)) {
-        entries.push_back({std::meta::extract<E>(e), std::define_static_string(std::meta::identifier_of(e))});
-    }
-    return std::define_static_array(entries);
-}();
-
-/// Parses an enum from text: a name (exactly, then ignoring ASCII case), an
-/// integer (surrounding whitespace and a leading `+` allowed), or names
-/// separated by commas, whose values are combined with `|`. Values without
-/// a name are kept as they are. No value if the text matches none of these.
-template <typename E>
-std::optional<E> parse_enum(std::string_view text) {
-    using U = std::underlying_type_t<E>;
-    const auto find_name = [](std::string_view name) -> std::optional<E> {
-        for (const auto& entry : enum_entries<E>) {
-            if (name == entry.name) {
-                return entry.value;
-            }
-        }
-        for (const auto& entry : enum_entries<E>) {
-            if (equals_ignoring_ascii_case(name, entry.name)) {
-                return entry.value;
-            }
-        }
-        return std::nullopt;
-    };
-    const auto is_space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
-    const auto trim = [&](std::string_view part) {
-        while (!part.empty() && is_space(part.front())) {
-            part.remove_prefix(1);
-        }
-        while (!part.empty() && is_space(part.back())) {
-            part.remove_suffix(1);
-        }
-        return part;
-    };
-    if (const auto whole = find_name(text)) {
-        return whole;
-    }
-    const std::string_view trimmed = trim(text);
-    if (trimmed.empty()) {
-        return std::nullopt;
-    }
-    if ((trimmed.front() >= '0' && trimmed.front() <= '9') || trimmed.front() == '-' || trimmed.front() == '+') {
-        std::string_view digits = trimmed;
-        if (digits.front() == '+') {
-            digits.remove_prefix(1);
-        }
-        U number{};
-        const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), number);
-        if (!digits.empty() && result.ec == std::errc() && result.ptr == digits.data() + digits.size()) {
-            return static_cast<E>(number);
-        }
-    }
-    std::make_unsigned_t<U> combined = 0;
-    std::size_t start = 0;
-    while (start <= text.size()) {
-        std::size_t end = text.find(',', start);
-        if (end == std::string_view::npos) {
-            end = text.size();
-        }
-        const auto part = find_name(trim(text.substr(start, end - start)));
-        if (!part) {
-            return std::nullopt;
-        }
-        combined |= static_cast<std::make_unsigned_t<U>>(static_cast<U>(*part));
-        start = end + 1;
-    }
-    return static_cast<E>(static_cast<U>(combined));
 }
 
 template <typename E>

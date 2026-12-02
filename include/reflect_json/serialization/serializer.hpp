@@ -29,24 +29,9 @@ namespace detail {
 template <typename T>
 constexpr bool always_false = false;
 
-/// The name of the enumerator with value `value`, if exactly one has it.
-template <typename E>
-std::optional<std::string_view> enumerator_name(E value) {
-    std::optional<std::string_view> found;
-    int matches = 0;
-    for (const auto& entry : enum_entries<E>) {
-        if (entry.value == value) {
-            found = entry.name;
-            ++matches;
-        }
-    }
-    return matches == 1 ? found : std::nullopt;
-}
-
 /// The property name for a map key: strings as they are, integers in
 /// decimal, floating point in its shortest form without `.0`, `True` or
-/// `False` for bool, and an enum's enumerator name (or its number when no
-/// single enumerator has the value).
+/// `False` for bool, and an enum's name (or its number when it has none).
 template <typename K>
 std::string key_to_string(const K& key) {
     if constexpr (std::same_as<K, bool>) {
@@ -62,8 +47,8 @@ std::string key_to_string(const K& key) {
     } else if constexpr (std::integral<K>) {
         return std::to_string(key);
     } else if constexpr (std::is_enum_v<K>) {
-        if (const auto name = enumerator_name(key)) {
-            return std::string(*name);
+        if (auto name = enum_to_string(key)) {
+            return std::move(*name);
         }
         return std::to_string(static_cast<std::underlying_type_t<K>>(key));
     } else {
