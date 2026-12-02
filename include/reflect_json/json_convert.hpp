@@ -1,6 +1,7 @@
 // The simplest way in: one call to turn a value into JSON text.
 #pragma once
 
+#include <reflect_json/core/json_text_reader.hpp>
 #include <reflect_json/core/json_text_writer.hpp>
 #include <reflect_json/serialization/serializer.hpp>
 
@@ -23,6 +24,19 @@ public:
         JsonSerializer().Serialize(writer, value);
         writer.Close();
         return out;
+    }
+
+    /// Deserializes JSON text into a T. Properties without a member are
+    /// skipped, members without a property keep their default value, and
+    /// property names match members exactly or, failing that, ignoring
+    /// ASCII case. Anything but comments after the value throws
+    /// JsonSerializationException.
+    template <typename T>
+    [[nodiscard]] static T DeserializeObject(std::string_view json) {
+        JsonTextReader reader(json);
+        T result = JsonSerializer().Deserialize<T>(reader);
+        detail::check_additional_content(reader);
+        return result;
     }
 };
 

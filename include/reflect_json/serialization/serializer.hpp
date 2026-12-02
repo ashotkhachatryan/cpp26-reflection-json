@@ -4,6 +4,7 @@
 #include <reflect_json/core/detail/float_format.hpp>
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/serialization/contract.hpp>
+#include <reflect_json/serialization/deserializer.hpp>
 #include <reflect_json/serialization/type_category.hpp>
 
 #include <cstddef>
@@ -25,23 +26,6 @@ namespace detail {
 
 template <typename T>
 constexpr bool always_false = false;
-
-/// An enumerator's value and name, in a form that can reach runtime code.
-template <typename E>
-struct enum_entry {
-    E value;
-    const char* name;
-};
-
-/// Every enumerator of E, in declaration order.
-template <typename E>
-inline constexpr auto enum_entries = [] consteval {
-    std::vector<enum_entry<E>> entries;
-    for (const std::meta::info e : std::meta::enumerators_of(^^E)) {
-        entries.push_back({std::meta::extract<E>(e), std::define_static_string(std::meta::identifier_of(e))});
-    }
-    return std::define_static_array(entries);
-}();
 
 /// The name of the enumerator with value `value`, if exactly one has it.
 template <typename E>
@@ -160,7 +144,7 @@ void write_value(JsonWriter& writer, const T& value) {
 
 } // namespace detail
 
-/// Serializes C++ values to JSON through a JsonWriter.
+/// Serializes C++ values to JSON through a JsonWriter, and back.
 ///
 /// Each type is written by its category (see category_of): classes become
 /// objects with a property per public data member, ranges become arrays,
@@ -172,6 +156,24 @@ public:
     /// The formatting applied to the writer while serializing, if set.
     [[nodiscard]] std::optional<reflect_json::Formatting> Formatting() const noexcept { return formatting_; }
     void Formatting(std::optional<reflect_json::Formatting> value) noexcept { formatting_ = value; }
+
+    /// Reads a T from `reader`: from its current token if it has one, or
+    /// else from the next. Throws JsonSerializationException when the JSON
+    /// doesn't fit T, and if there is no JSON and T isn't nullable.
+    template <typename T>
+    [[nodiscard]] T Deserialize(JsonReader& reader) const {
+        T result{};
+        if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader)) {
+            if constexpr (category_of<T> == type_category::nullable) {
+                return result;
+            } else {
+                detail::throw_serialization_error(reader, std::string("No JSON content found and type '") +
+                                                              detail::type_name<T> + "' is not nullable.");
+            }
+        }
+        detail::read_current(reader, result);
+        return result;
+    }
 
     /// Writes `value` to `writer`.
     template <typename T>
