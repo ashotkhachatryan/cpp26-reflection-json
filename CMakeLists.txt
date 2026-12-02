@@ -11,6 +11,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_library(reflect_json_warnings INTERFACE)
 target_compile_options(reflect_json_warnings INTERFACE -freflection -Wall -Wextra)
 
+option(REFLECT_JSON_WARNINGS_AS_ERRORS "Treat warnings in our own code as errors" OFF)
+if(REFLECT_JSON_WARNINGS_AS_ERRORS)
+  target_compile_options(reflect_json_warnings INTERFACE -Werror)
+endif()
+
 option(REFLECT_JSON_BUILD_TESTS "Build the reflect_json tests" ON)
 if(REFLECT_JSON_BUILD_TESTS)
   include(FetchContent)
@@ -20,6 +25,12 @@ if(REFLECT_JSON_BUILD_TESTS)
     GIT_SHALLOW ON
     SYSTEM)
   FetchContent_MakeAvailable(Catch2)
+  # GCC trunk 17.0.0 (20261117) has an internal compiler error (value-range.h)
+  # on Catch2's benchmark code at -O2 and above. Catch2's own speed doesn't
+  # matter, so optimised builds compile it at -O1. Our code keeps its flags.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(Catch2 PRIVATE $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-O1>)
+  endif()
 
   enable_testing()
   add_subdirectory(tests)
