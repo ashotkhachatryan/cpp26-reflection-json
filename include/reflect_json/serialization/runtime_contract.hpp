@@ -44,20 +44,33 @@ struct runtime_property {
     setting<NullValueHandling> null_value_handling;
     setting<DefaultValueHandling> default_value_handling;
     setting<ObjectCreationHandling> object_creation_handling;
-    /// Writes the member of the object at `object` (a `const T*`).
-    void (*write)(JsonWriter& writer, const void* object, const serialization_context& context) = nullptr;
-    /// Reads the value after the property name into the member of the
-    /// object at `object` (a `T*`), following this property's settings.
-    void (*read)(JsonReader& reader, void* object, const runtime_property& property,
+    /// Where the functions below look, from the start of the object: the
+    /// member's own offset when they are shared by every member of its
+    /// type, or 0 when they belong to this member and take the object.
+    /// Pass them address_in(object).
+    std::size_t offset = 0;
+
+    /// Writes the member.
+    void (*write)(JsonWriter& writer, const void* address, const serialization_context& context) = nullptr;
+    /// Reads the value after the property name into the member, following
+    /// this property's settings.
+    void (*read)(JsonReader& reader, void* address, const runtime_property& property,
                  const serialization_context& context) = nullptr;
-    /// Whether the member of the object at `object` holds null: an empty
-    /// optional or smart pointer. Always false for other types.
-    bool (*is_null)(const void* object) = nullptr;
-    /// Whether the member of the object at `object` equals its default
-    /// value. Always false for types without `==`.
-    bool (*equals_default)(const void* object) = nullptr;
-    /// Sets the member of the object at `object` to its default value.
-    void (*set_default)(void* object) = nullptr;
+    /// Whether the member holds null: an empty optional or smart pointer.
+    /// Always false for other types.
+    bool (*is_null)(const void* address) = nullptr;
+    /// Whether the member equals its default value. Always false for types
+    /// without `==`.
+    bool (*equals_default)(const void* address) = nullptr;
+    /// Sets the member to its default value; does nothing for members that
+    /// can't be read into.
+    void (*set_default)(void* address) = nullptr;
+
+    /// The address to pass the functions for the object at `object`.
+    [[nodiscard]] const void* address_in(const void* object) const noexcept {
+        return static_cast<const char*>(object) + offset;
+    }
+    [[nodiscard]] void* address_in(void* object) const noexcept { return static_cast<char*>(object) + offset; }
 
     /// The NullValueHandling for this property: its own, else the call's.
     [[nodiscard]] reflect_json::NullValueHandling
@@ -117,12 +130,45 @@ private:
 };
 
 // Defined by the writer (serializer.hpp) and the reader (deserializer.hpp);
-// include serializer.hpp, which brings in both.
+// include serializer.hpp, which brings in both. The `_at<M>` functions are
+// shared by every member of type M and take the member's address; the
+// `_member<T, I>` ones belong to one member and take the object's.
 template <typename T, std::size_t I>
 void write_member(JsonWriter& writer, const void* object, const serialization_context& context);
 template <typename T, std::size_t I>
 void read_member(JsonReader& reader, void* object, const runtime_property& property,
                  const serialization_context& context);
+template <typename M>
+void write_at(JsonWriter& writer, const void* address, const serialization_context& context);
+template <typename M>
+void read_at(JsonReader& reader, void* address, const runtime_property& property,
+             const serialization_context& context);
+
+/// Skips the value after a property name, for members that can't be read
+/// into (const and reference members).
+inline void skip_property_value(JsonReader& reader, void*, const runtime_property&, const serialization_context&) {
+    reader.Skip();
+}
+
+/// Does nothing, for members that can't be set to their default.
+inline void keep_value(void*) {}
+
+/// The value-initialized M: the default of a member without DefaultValue.
+template <typename M>
+const M& value_initialized() {
+    static const M value{};
+    return value;
+}
+
+/// Whether the M at `address` holds null.
+template <typename M>
+bool is_null_at(const void* address) {
+    if constexpr (category_of<M> == type_category::nullable) {
+        return !*static_cast<const M*>(address);
+    } else {
+        return false;
+    }
+}
 
 /// Whether member I of the T at `object` holds null.
 template <typename T, std::size_t I>
@@ -199,6 +245,16 @@ bool member_equals_default(const void* object) {
     }
 }
 
+/// Whether the M at `address` equals M's value-initialized value.
+template <typename M>
+bool equals_default_at(const void* address) {
+    if constexpr (deeply_equality_comparable<M>()) {
+        return *static_cast<const M*>(address) == value_initialized<M>();
+    } else {
+        return false;
+    }
+}
+
 /// Copies `value` into `target`, element by element for C arrays.
 template <typename M>
 void assign_copy(M& target, const M& value) {
@@ -233,6 +289,65 @@ void set_member_default(void* object) {
     }
 }
 
+/// Sets the M at `address` to its value-initialized value.
+template <typename M>
+void set_default_at(void* address) {
+    if constexpr (std::is_array_v<M> || std::is_copy_assignable_v<M>) {
+        assign_copy(*static_cast<M*>(address), value_initialized<M>());
+    } else {
+        *static_cast<M*>(address) = M{};
+    }
+}
+
+/// No offset: the member is in a virtual base, or is a bit-field.
+inline constexpr std::size_t no_offset = static_cast<std::size_t>(-1);
+
+/// The byte offset of `member` in an object of `type`, adding the offsets
+/// of the bases on the way, or no_offset.
+consteval std::size_t member_offset(std::meta::info type, std::meta::info member) {
+    if (std::meta::is_bit_field(member)) {
+        return no_offset;
+    }
+    if (std::meta::dealias(std::meta::parent_of(member)) == std::meta::dealias(type)) {
+        return std::meta::offset_of(member).bytes;
+    }
+    for (const std::meta::info base : std::meta::bases_of(type, std::meta::access_context::unchecked())) {
+        const std::size_t inner = member_offset(std::meta::type_of(base), member);
+        if (inner != no_offset) {
+            return std::meta::is_virtual(base) ? no_offset
+                                               : static_cast<std::size_t>(std::meta::offset_of(base).bytes) + inner;
+        }
+    }
+    return no_offset;
+}
+
+/// What the runtime contract needs to know about one member, worked out in
+/// one constant evaluation.
+struct member_summary {
+    const char* name;
+    const char* underlying_name;
+    JsonProperty annotation;
+    bool writable;
+    bool marked_required;
+    /// Whether the member can use the functions shared by its type: no
+    /// DefaultValue, not a reference or bit-field, and at a fixed offset.
+    bool shared;
+    std::size_t offset;
+};
+
+consteval member_summary summarize_member(std::meta::info type, std::meta::info member) {
+    const std::size_t offset = member_offset(type, member);
+    const bool shared = offset != no_offset && !std::meta::is_reference_type(std::meta::type_of(member)) &&
+                        default_value_annotation(member) == std::meta::info{};
+    return {.name = std::define_static_string(property_name_of(member)),
+            .underlying_name = std::define_static_string(std::meta::identifier_of(member)),
+            .annotation = json_property_of(member),
+            .writable = is_writable_member(member),
+            .marked_required = is_marked_required(member),
+            .shared = shared,
+            .offset = shared ? offset : 0};
+}
+
 /// Builds the runtime contract of T from its compile-time contract.
 template <typename T>
 runtime_object_contract make_runtime_contract() {
@@ -247,27 +362,40 @@ runtime_object_contract make_runtime_contract() {
     }();
     template for (constexpr std::size_t index : member_indices<T>) {
         constexpr std::meta::info member = object_contract<T>::members[index];
-        constexpr const char* name = std::define_static_string(property_name_of(member));
-        constexpr const char* underlying = std::define_static_string(std::meta::identifier_of(member));
-        constexpr JsonProperty annotation = json_property_of(member);
+        constexpr member_summary summary = summarize_member(^^T, member);
+        constexpr JsonProperty annotation = summary.annotation;
         runtime_property property;
-        property.property_name = name;
-        property.underlying_name = underlying;
-        property.writable = is_writable_member(member);
-        property.required = annotation.Required.has_value ? annotation.Required : item_required;
-        if constexpr (is_marked_required(member)) {
-            property.required = Required::Always;
-        }
+        property.property_name = summary.name;
+        property.underlying_name = summary.underlying_name;
+        property.writable = summary.writable;
+        property.required = summary.marked_required ? setting<Required>(Required::Always)
+                            : annotation.Required.has_value ? annotation.Required
+                                                            : item_required;
         property.order = annotation.Order;
         property.null_value_handling =
             annotation.NullValueHandling.has_value ? annotation.NullValueHandling : item_null_value_handling;
         property.default_value_handling = annotation.DefaultValueHandling;
         property.object_creation_handling = annotation.ObjectCreationHandling;
-        property.write = &write_member<T, index>;
-        property.read = &read_member<T, index>;
-        property.is_null = &member_is_null<T, index>;
-        property.equals_default = &member_equals_default<T, index>;
-        property.set_default = &set_member_default<T, index>;
+        property.offset = summary.offset;
+        if constexpr (summary.shared) {
+            using M = std::remove_cv_t<typename[:std::meta::type_of(member):]>;
+            property.write = &write_at<M>;
+            property.is_null = &is_null_at<M>;
+            property.equals_default = &equals_default_at<M>;
+            if constexpr (summary.writable) {
+                property.read = &read_at<M>;
+                property.set_default = &set_default_at<M>;
+            } else {
+                property.read = &skip_property_value;
+                property.set_default = &keep_value;
+            }
+        } else {
+            property.write = &write_member<T, index>;
+            property.read = &read_member<T, index>;
+            property.is_null = &member_is_null<T, index>;
+            property.equals_default = &member_equals_default<T, index>;
+            property.set_default = &set_member_default<T, index>;
+        }
         properties.push_back(std::move(property));
     }
     runtime_object_contract contract(std::move(properties));

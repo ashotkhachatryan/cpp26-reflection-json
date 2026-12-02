@@ -253,11 +253,46 @@ void read_enum(JsonReader& reader, E& out) {
 }
 
 /// A property name and the index of its member in the contract.
+/// Reads the value after a property name into `target`. A null is skipped
+/// when the property's NullValueHandling is Ignore, and a primitive value
+/// equal to `default_value` is skipped when its DefaultValueHandling is
+/// Ignore without Populate; either leaves `target` as it is.
+template <typename M>
+void read_property_value(JsonReader& reader, M& target, const runtime_property& property,
+                         const serialization_context& context, const M& default_value) {
+    if (!advance_for<M>(reader)) {
+        throw_serialization_error(reader, "Unexpected end when deserializing value.");
+    }
+    const JsonToken token = reader.TokenType();
+    if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
+        property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
+        return;
+    }
+    if constexpr (deeply_equality_comparable<M>() && std::is_move_assignable_v<M> && !std::is_array_v<M>) {
+        const DefaultValueHandling handling = property.resolved_default_value_handling(context);
+        if (has_flag(handling, DefaultValueHandling::Ignore) && !has_flag(handling, DefaultValueHandling::Populate) &&
+            token != JsonToken::StartObject && token != JsonToken::StartArray) {
+            M value{};
+            read_current(reader, value, context);
+            if (!(value == default_value)) {
+                target = std::move(value);
+            }
+            return;
+        }
+    }
+    read_current(reader, target, context);
+}
+
+/// Reads the value after a property name into the M at `address`.
+template <typename M>
+void read_at(JsonReader& reader, void* address, const runtime_property& property,
+             const serialization_context& context) {
+    read_property_value(reader, *static_cast<M*>(address), property, context, value_initialized<M>());
+}
+
 /// Reads the value after a property name into member I of the T at
-/// `object`. A null is skipped when the property's NullValueHandling is
-/// Ignore, and a primitive value equal to the member's default is skipped
-/// when its DefaultValueHandling is Ignore without Populate; either leaves
-/// the member as it is.
+/// `object`: for members that can't share read_at (bit-fields, references,
+/// members with DefaultValue, members of virtual bases).
 template <typename T, std::size_t I>
 void read_member(JsonReader& reader, void* object, const runtime_property& property,
                  const serialization_context& context) {
@@ -267,34 +302,14 @@ void read_member(JsonReader& reader, void* object, const runtime_property& prope
         reader.Skip();
     } else {
         using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
-        if (!advance_for<M>(reader)) {
-            throw_serialization_error(reader, "Unexpected end when deserializing value.");
-        }
-        const JsonToken token = reader.TokenType();
-        if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
-            property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
-            return;
-        }
         T& target = *static_cast<T*>(object);
-        if constexpr (deeply_equality_comparable<M>() && std::is_move_assignable_v<M> && !std::is_array_v<M>) {
-            const DefaultValueHandling handling = property.resolved_default_value_handling(context);
-            if (has_flag(handling, DefaultValueHandling::Ignore) && !has_flag(handling, DefaultValueHandling::Populate) &&
-                token != JsonToken::StartObject && token != JsonToken::StartArray) {
-                M value{};
-                read_current(reader, value, context);
-                if (!(value == member_default<T, I>())) {
-                    target.[:member:] = std::move(value);
-                }
-                return;
-            }
-        }
         if constexpr (std::meta::is_bit_field(member)) {
             // A bit-field can't bind to a reference: read into a temporary.
-            M value{};
-            read_current(reader, value, context);
+            M value = target.[:member:];
+            read_property_value(reader, value, property, context, member_default<T, I>());
             target.[:member:] = value;
         } else {
-            read_current(reader, target.[:member:], context);
+            read_property_value(reader, target.[:member:], property, context, member_default<T, I>());
         }
     }
 }
@@ -314,7 +329,7 @@ void end_property(const JsonReader& reader, T& out, const runtime_property& prop
             throw_serialization_error(reader, "Required property '" + property.property_name + "' not found in JSON.");
         }
         if (has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate)) {
-            property.set_default(&out);
+            property.set_default(property.address_in(&out));
         }
     } else if (found == presence::null) {
         if (required == Required::Always) {
@@ -357,7 +372,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         }
         const auto& name = std::get<std::string>(reader.Value());
         if (const runtime_property* property = contract.find(name)) {
-            property->read(reader, &out, *property, context);
+            property->read(reader, property->address_in(&out), *property, context);
             if (track_presence) {
                 const JsonToken token = reader.TokenType();
                 presences[static_cast<std::size_t>(property - properties.data())] =

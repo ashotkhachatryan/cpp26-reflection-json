@@ -6,6 +6,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -106,8 +109,8 @@ TEST_CASE("the type-erased functions read and write one member", "[runtime_contr
     std::string out;
     JsonTextWriter writer(out);
     writer.WriteStartArray();
-    properties[1].write(writer, &item, context);
-    properties[5].write(writer, &item, context);
+    properties[1].write(writer, properties[1].address_in(&item), context);
+    properties[5].write(writer, properties[5].address_in(&item), context);
     writer.WriteEndArray();
     writer.Close();
     CHECK(out == R"(["pen",5])");
@@ -115,15 +118,89 @@ TEST_CASE("the type-erased functions read and write one member", "[runtime_contr
     JsonTextReader reader(R"({"item_name":"ink","Flags":9,"Fixed":1})");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
-    properties[1].read(reader, &item, properties[1], context);
+    properties[1].read(reader, properties[1].address_in(&item), properties[1], context);
     REQUIRE(reader.Read());
-    properties[5].read(reader, &item, properties[5], context);
+    properties[5].read(reader, properties[5].address_in(&item), properties[5], context);
     REQUIRE(reader.Read());
     // A const member's value is skipped.
-    properties[4].read(reader, &item, properties[4], context);
+    properties[4].read(reader, properties[4].address_in(&item), properties[4], context);
     REQUIRE(reader.Read());
     CHECK(reader.TokenType() == JsonToken::EndObject);
     CHECK(item.Name == "ink");
     CHECK(item.Flags == 9);
     CHECK(item.Fixed == 7);
+}
+
+namespace {
+
+struct VirtualBase {
+    int V = 0;
+};
+
+struct FromVirtual : virtual VirtualBase {
+    int W = 0;
+};
+
+struct Mixed {
+    [[=DefaultValue{4}]] std::optional<int> Opt = 4;
+    unsigned Bits : 3 = 0;
+    const int Fixed = 1;
+    std::unique_ptr<int> Ptr{};
+};
+
+struct WithRef {
+    int& R;
+};
+
+const JsonSerializerSettings ignore_defaults{.DefaultValueHandling = DefaultValueHandling::Ignore};
+const JsonSerializerSettings populate_defaults{.DefaultValueHandling = DefaultValueHandling::Populate};
+
+} // namespace
+
+TEST_CASE("members share their type's functions where they can", "[runtime_contract]") {
+    const auto& mixed = runtime_contract_of<Mixed>().properties();
+    // Opt has a DefaultValue and Bits is a bit-field: both use their own functions.
+    CHECK(mixed[0].offset == 0);
+    CHECK(mixed[1].offset == 0);
+    CHECK(mixed[3].offset == offsetof(Mixed, Ptr));
+    const auto& from_virtual = runtime_contract_of<FromVirtual>().properties();
+    REQUIRE(from_virtual.size() == 2);
+    CHECK(from_virtual[0].underlying_name == "V");
+    CHECK(from_virtual[0].offset == 0);
+    CHECK(from_virtual[1].offset != 0);
+}
+
+TEST_CASE("members with their own functions follow the settings", "[runtime_contract]") {
+    Mixed mixed;
+    CHECK(JsonConvert::SerializeObject(mixed, ignore_defaults) == R"({"Fixed":1})");
+    mixed.Opt.reset();
+    CHECK(JsonConvert::SerializeObject(mixed, JsonSerializerSettings{.NullValueHandling = NullValueHandling::Ignore}) ==
+          R"({"Bits":0,"Fixed":1})");
+    mixed.Bits = 5;
+    mixed.Ptr = std::make_unique<int>(2);
+    JsonConvert::PopulateObject("{}", mixed, populate_defaults);
+    CHECK(mixed.Opt == 4);
+    CHECK(mixed.Bits == 0);
+    CHECK(mixed.Fixed == 1);
+    CHECK(!mixed.Ptr);
+    JsonConvert::PopulateObject(R"({"Opt":4,"Bits":3,"Fixed":9})", mixed, ignore_defaults);
+    CHECK(mixed.Bits == 3);
+    CHECK(mixed.Fixed == 1);
+
+    FromVirtual object;
+    object.V = 1;
+    object.W = 2;
+    CHECK(JsonConvert::SerializeObject(object) == R"({"V":1,"W":2})");
+    CHECK(JsonConvert::SerializeObject(FromVirtual{}, ignore_defaults) == "{}");
+    const auto read = JsonConvert::DeserializeObject<FromVirtual>(R"({"V":3,"W":4})");
+    CHECK(read.V == 3);
+    CHECK(read.W == 4);
+    FromVirtual populated;
+    populated.V = 8;
+    JsonConvert::PopulateObject("{}", populated, populate_defaults);
+    CHECK(populated.V == 0);
+
+    int value = 0;
+    CHECK(JsonConvert::SerializeObject(WithRef{value}) == R"({"R":0})");
+    CHECK(JsonConvert::SerializeObject(WithRef{value}, ignore_defaults) == "{}");
 }

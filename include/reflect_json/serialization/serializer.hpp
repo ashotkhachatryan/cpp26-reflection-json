@@ -88,18 +88,25 @@ void write_member(JsonWriter& writer, const void* object, const serialization_co
     }
 }
 
+/// Writes the M at `address`.
+template <typename M>
+void write_at(JsonWriter& writer, const void* address, const serialization_context& context) {
+    write_value(writer, *static_cast<const M*>(address), context);
+}
+
 template <typename T>
 void write_object(JsonWriter& writer, const T& value, const serialization_context& context) {
     writer.WriteStartObject();
     for (const runtime_property& property : runtime_contract_of<T>().properties()) {
-        if (property.resolved_null_value_handling(context) == NullValueHandling::Ignore && property.is_null(&value)) {
+        const void* address = property.address_in(&value);
+        if (property.resolved_null_value_handling(context) == NullValueHandling::Ignore && property.is_null(address)) {
             continue;
         }
         if (has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Ignore) &&
-            property.equals_default(&value)) {
+            property.equals_default(address)) {
             continue;
         }
-        if (property.required.has_value && property.is_null(&value)) {
+        if (property.required.has_value && property.is_null(address)) {
             if (property.required.value == Required::Always) {
                 throw JsonSerializationException::Create("Cannot write a null value for property '" +
                                                              property.property_name + "'. Property requires a value.",
@@ -113,7 +120,7 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
             }
         }
         writer.WritePropertyName(property.property_name);
-        property.write(writer, &value, context);
+        property.write(writer, address, context);
     }
     writer.WriteEndObject();
 }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <meta>
+#include <span>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -72,13 +73,12 @@ consteval member_list resolve_member_names(std::vector<std::meta::info> members)
     for (const auto& entry : sorted) {
         order.push_back(entry.second);
     }
-    const auto name = [&](std::size_t i) { return property_name_of(members[i]); };
 
     std::vector<bool> hidden(members.size(), false);
     std::string duplicate;
     for (std::size_t start = 0; start < order.size();) {
         std::size_t end = start + 1;
-        while (end < order.size() && name(order[end]) == name(order[start])) {
+        while (end < order.size() && sorted[end].first == sorted[start].first) {
             ++end;
         }
         // The group's most derived member must derive from every other.
@@ -101,7 +101,7 @@ consteval member_list resolve_member_names(std::vector<std::meta::info> members)
             if (winner_class != other_class && std::meta::is_base_of_type(other_class, winner_class)) {
                 hidden[other] = true;
             } else if (duplicate.empty()) {
-                duplicate = copy_to_string(name(other));
+                duplicate = copy_to_string(sorted[start].first);
             }
         }
         start = end;
@@ -148,6 +148,17 @@ consteval std::string duplicate_member_message() {
            std::string(std::meta::display_string_of(^^T)) + "'";
 }
 
+/// member_list in a form a constexpr variable can hold.
+struct resolved_members {
+    std::span<const std::meta::info> members;
+    const char* duplicate_name;
+};
+
+consteval resolved_members resolve_members(std::meta::info type) {
+    const member_list list = member_list_of(type);
+    return {std::define_static_array(list.members), std::define_static_string(list.duplicate_name)};
+}
+
 /// The members of class `T` that the serializer reads and writes.
 ///
 /// Two members that would write the same property name are a compile
@@ -156,10 +167,11 @@ template <typename T>
 struct object_contract {
     static_assert(std::is_class_v<T>, "reflect_json: object_contract needs a class type");
     static_assert(annotation_misuse(^^T).empty(), annotation_misuse(^^T));
-    static_assert(member_list_of(^^T).duplicate_name.empty(), duplicate_member_message<T>());
+    static constexpr resolved_members resolved = resolve_members(^^T);
+    static_assert(resolved.duplicate_name[0] == '\0', duplicate_member_message<T>());
 
     /// The members, bases first, each class in declaration order.
-    static constexpr auto members = std::define_static_array(member_list_of(^^T).members);
+    static constexpr std::span<const std::meta::info> members = resolved.members;
 };
 
 /// 0, 1, ... for each member of T. Expanding over indices and looking each
