@@ -68,7 +68,7 @@ TEST_CASE("a new reader is before the first token", "[json_reader]") {
     CHECK_FALSE(reader.Read());
 }
 
-TEST_CASE("defaults match Newtonsoft", "[json_reader]") {
+TEST_CASE("default settings", "[json_reader]") {
     ReplayReader reader({});
     CHECK(reader.MaxDepth() == 64);
     CHECK_FALSE(reader.SupportMultipleContent());
@@ -77,7 +77,7 @@ TEST_CASE("defaults match Newtonsoft", "[json_reader]") {
     CHECK(reader.LinePosition() == 0);
 }
 
-TEST_CASE("depth and path follow Newtonsoft's Depth test", "[json_reader]") {
+TEST_CASE("depth and path through objects, arrays and a constructor", "[json_reader]") {
     // {value:'Purple', array:[1,2,new Date(1)], subobject:{prop:1,proparray:[1]}}
     ReplayReader reader({
         {T::StartObject},
@@ -241,8 +241,7 @@ TEST_CASE("a single value at the root finishes the reader", "[json_reader]") {
 
 TEST_CASE("with SupportMultipleContent a root value leaves the reader in PostValue",
           "[json_reader]") {
-    // Newtonsoft's SetPostValueState and ValidateEnd choose PostValue whenever
-    // SupportMultipleContent is set, so the reader can go on to the next value.
+    // The reader stays in PostValue so it can go on to the next value.
     ReplayReader reader({{T::Integer, std::int64_t{7}}, {T::StartArray}, {T::EndArray}});
     reader.SupportMultipleContent(true);
     REQUIRE(reader.Read());
@@ -319,7 +318,7 @@ TEST_CASE("errors include line information when the reader has it", "[json_reade
     }
 }
 
-TEST_CASE("exceeding MaxDepth throws once, as in Newtonsoft's MaxDepth test", "[json_reader]") {
+TEST_CASE("exceeding MaxDepth throws once until the depth drops back", "[json_reader]") {
     // [[[[]]],[[]]] with MaxDepth 1
     ReplayReader reader({{T::StartArray}, {T::StartArray}, {T::StartArray}, {T::StartArray},
                          {T::EndArray}, {T::EndArray}, {T::EndArray}, {T::StartArray},

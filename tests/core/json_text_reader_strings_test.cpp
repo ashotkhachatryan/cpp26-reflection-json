@@ -1,7 +1,7 @@
 // M1.3: escape sequences in strings and property names.
 //
-// Surrogate cases are Newtonsoft's SurrogatePairReplacement test
-// (JsonTextReaderTests/MiscTests.cs); U+FFFD is written as its UTF-8 bytes.
+// Surrogate cases cover pairs, lone halves and repeated high surrogates.
+// U+FFFD is written as its UTF-8 bytes.
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_text_reader.hpp>
 
@@ -69,13 +69,13 @@ TEST_CASE("\\u0000 gives a NUL inside the string", "[json_text_reader][strings]"
 }
 
 TEST_CASE("a surrogate pair becomes one 4-byte character", "[json_text_reader][strings]") {
-    // Newtonsoft's SurrogatePairValid: MATHEMATICAL ITALIC CAPITAL ALPHA, U+1D6E2.
+    // U+1D6E2 MATHEMATICAL ITALIC CAPITAL ALPHA.
     CHECK(read_string(R"(\uD835\uDEE2)") == "\xF0\x9D\x9B\xA2");
     CHECK(read_string(R"(\ud800\udc00)") == "\xF0\x90\x80\x80"); // U+10000
     CHECK(read_string(R"(\uDBFF\uDFFF)") == "\xF4\x8F\xBF\xBF"); // U+10FFFF
 }
 
-TEST_CASE("invalid surrogates are replaced with U+FFFD, as in Newtonsoft",
+TEST_CASE("invalid surrogates are replaced with U+FFFD",
           "[json_text_reader][strings]") {
     const auto R = r(replacement);
     // existing good surrogate pair
@@ -113,7 +113,7 @@ TEST_CASE("positions count the escape text, not the decoded characters",
           "After parsing a value an unexpected character was encountered: x. Path '[0]', line 1, position 10.");
 }
 
-TEST_CASE("escape errors match Newtonsoft's messages and positions", "[json_text_reader][strings]") {
+TEST_CASE("escape errors and their positions", "[json_text_reader][strings]") {
     CHECK(error_of(R"(["vvv\jvvv"])") == R"(Bad JSON escape sequence: \j. Path '', line 1, position 7.)");
     CHECK(error_of(R"({"prop":"\u123!"})") ==
           R"(Invalid Unicode escape sequence: \u123!. Path 'prop', line 1, position 11.)");
@@ -131,6 +131,6 @@ TEST_CASE("control characters in an invalid \\u escape are shown escaped",
           R"(Invalid Unicode escape sequence: \u12\u000a3. Path '', line 1, position 3.)");
 }
 
-TEST_CASE("strict mode rejects \\' which Newtonsoft accepts", "[json_text_reader][strings]") {
+TEST_CASE("strict mode rejects the \\' escape", "[json_text_reader][strings]") {
     CHECK(error_of(R"(["\'"])") == R"(Bad JSON escape sequence: \'. Path '', line 1, position 4.)");
 }

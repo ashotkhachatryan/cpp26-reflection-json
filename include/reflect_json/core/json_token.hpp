@@ -9,7 +9,7 @@ namespace reflect_json {
 
 /// The type of the token a JsonReader is positioned on.
 ///
-/// The names and numbers match Newtonsoft.Json's `JsonToken`.
+/// The numeric values are fixed, from None = 0 to Bytes = 17.
 enum class JsonToken : int {
     None = 0,             ///< No token has been read yet.
     StartObject = 1,      ///< `{`
@@ -32,7 +32,7 @@ enum class JsonToken : int {
 };
 
 /// The enumerator's name, such as `"StartObject"`. A value outside the enum
-/// gives its number, as .NET's `Enum.ToString()` does.
+/// gives its number.
 [[nodiscard]] constexpr std::string ToString(JsonToken token) {
     switch (token) {
     case JsonToken::None: return "None";

@@ -50,7 +50,6 @@ TEST_CASE("array and constructor indexes are written in brackets", "[json_positi
 }
 
 TEST_CASE("names with special characters use the ['name'] form", "[json_position]") {
-    // The example from Newtonsoft's tests.
     CHECK(path_of({object_at("frameworks"), object_at("dnxcore50"), object_at("dependencies"),
                    object_at("System.Xml.ReaderWriter"), object_at("source")}) ==
           "frameworks.dnxcore50.dependencies['System.Xml.ReaderWriter'].source");
@@ -82,7 +81,7 @@ TEST_CASE("Unicode line separators force the ['name'] form and are escaped", "[j
 }
 
 TEST_CASE("a control character alone does not force the ['name'] form", "[json_position]") {
-    // Newtonsoft only switches form for its list of special characters.
+    // Only the special characters switch to the ['name'] form.
     CHECK(path_of({object_at(std::string("a\x01", 2))}) == std::string("a\x01", 2));
 }
 

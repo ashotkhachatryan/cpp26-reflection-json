@@ -7,14 +7,14 @@ namespace reflect_json::detail {
 
 namespace {
 
-// UTF-8 encodings of the line separators Newtonsoft treats as special:
+// UTF-8 encodings of the Unicode line separators that are special in paths:
 // U+0085 NEXT LINE, U+2028 LINE SEPARATOR, U+2029 PARAGRAPH SEPARATOR.
 constexpr std::string_view next_line = "\xC2\x85";
 constexpr std::string_view line_separator = "\xE2\x80\xA8";
 constexpr std::string_view paragraph_separator = "\xE2\x80\xA9";
 
-// Newtonsoft writes a property name in the ['name'] form when it contains
-// any of these characters.
+// A property name is written in the ['name'] form when it contains any of
+// these characters.
 bool needs_brackets(std::string_view name) {
     return name.find_first_of(".' /\"[]()\t\n\r\f\b\\") != std::string_view::npos ||
            name.find(next_line) != std::string_view::npos ||

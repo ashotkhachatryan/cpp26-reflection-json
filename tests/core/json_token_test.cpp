@@ -8,7 +8,7 @@
 
 using namespace reflect_json;
 
-TEST_CASE("JsonToken has Newtonsoft's 18 values with the same numbers", "[json_token]") {
+TEST_CASE("JsonToken has 18 values with fixed numbers", "[json_token]") {
     STATIC_REQUIRE(std::is_same_v<std::underlying_type_t<JsonToken>, int>);
     STATIC_REQUIRE(static_cast<int>(JsonToken::None) == 0);
     STATIC_REQUIRE(static_cast<int>(JsonToken::StartObject) == 1);
@@ -38,7 +38,7 @@ TEST_CASE("ToString gives the enumerator name", "[json_token]") {
     STATIC_REQUIRE(ToString(JsonToken::Bytes) == "Bytes");
 }
 
-TEST_CASE("ToString of a value outside the enum gives its number, as .NET does", "[json_token]") {
+TEST_CASE("ToString of a value outside the enum gives its number", "[json_token]") {
     CHECK(ToString(static_cast<JsonToken>(42)) == "42");
     CHECK(ToString(static_cast<JsonToken>(-1)) == "-1");
 }
@@ -48,7 +48,7 @@ TEST_CASE("JsonToken can be formatted with std::format", "[json_token]") {
     CHECK(std::format("{}", static_cast<JsonToken>(99)) == "99");
 }
 
-TEST_CASE("start, end and primitive tokens are classified as in Newtonsoft", "[json_token]") {
+TEST_CASE("start, end and primitive tokens are classified", "[json_token]") {
     using namespace reflect_json::detail;
     for (int i = 0; i <= 17; ++i) {
         const auto token = static_cast<JsonToken>(i);

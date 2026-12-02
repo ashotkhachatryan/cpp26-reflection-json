@@ -1,7 +1,4 @@
 // M1.2: JsonTextReader, structure and literals (strict mode).
-//
-// Expected messages and positions are Newtonsoft's where Newtonsoft has the
-// same behaviour (its JsonTextReaderTests/ExceptionHandlingTests.cs).
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_text_reader.hpp>
 
@@ -121,7 +118,7 @@ TEST_CASE("QuoteChar is the quote of the last string or name", "[json_text_reade
 TEST_CASE("line number and position after each token", "[json_text_reader]") {
     JsonTextReader reader("{\n  \"a\": true\n}");
     CHECK(reader.HasLineInfo());
-    // Before reading, Newtonsoft reports line 0.
+    // Before reading, the line is 0.
     CHECK(reader.LineNumber() == 0);
     CHECK(reader.LinePosition() == 0);
 
@@ -157,8 +154,8 @@ TEST_CASE("Read after Close throws", "[json_text_reader]") {
     JsonTextReader reader("[]");
     REQUIRE(reader.Read());
     reader.Close();
-    // As in Newtonsoft, Close() keeps the container stack, so the path still
-    // names the open array before its first item.
+    // Close() keeps the container stack, so the path still names the open
+    // array before its first item.
     CHECK_THROWS_WITH(reader.Read(), "Unexpected state: Closed. Path '[-1]', line 1, position 1.");
 }
 
@@ -173,7 +170,7 @@ TEST_CASE("CR LF and a lone CR each end one line", "[json_text_reader]") {
     CHECK(reader.LinePosition() == 4);
 }
 
-TEST_CASE("positions count UTF-16 code units, as .NET does", "[json_text_reader]") {
+TEST_CASE("positions count UTF-16 code units", "[json_text_reader]") {
     // U+00E9 is one unit, U+1F600 is two (a surrogate pair).
     CHECK(error_of("[\"\xC3\xA9\" x]") ==
           "After parsing a value an unexpected character was encountered: x. Path '[0]', line 1, position 5.");
@@ -181,7 +178,7 @@ TEST_CASE("positions count UTF-16 code units, as .NET does", "[json_text_reader]
           "After parsing a value an unexpected character was encountered: x. Path '[0]', line 1, position 6.");
 }
 
-TEST_CASE("errors match Newtonsoft's messages and positions", "[json_text_reader]") {
+TEST_CASE("error messages and positions", "[json_text_reader]") {
     CHECK(error_of("[}") ==
           "Unexpected character encountered while parsing value: }. Path '', line 1, position 1.");
     CHECK(error_of("{}}") ==
@@ -211,7 +208,7 @@ TEST_CASE("MaxDepth errors carry the text position", "[json_text_reader]") {
                       "The reader's MaxDepth of 1 has been exceeded. Path '[0]', line 1, position 2.");
 }
 
-TEST_CASE("strict mode rejects what Newtonsoft's lenient reader accepts", "[json_text_reader]") {
+TEST_CASE("strict mode rejects lenient extensions", "[json_text_reader]") {
     // Trailing commas and empty slots.
     CHECK(error_of("[true,]") ==
           "Unexpected character encountered while parsing value: ]. Path '[0]', line 1, position 6.");
@@ -246,7 +243,7 @@ TEST_CASE("strict mode rejects what Newtonsoft's lenient reader accepts", "[json
           "Invalid control character in string: U+0009. Path '', line 1, position 3.");
 }
 
-TEST_CASE("strict mode reports an unexpected end where Newtonsoft returns false",
+TEST_CASE("strict mode throws at an unexpected end of input",
           "[json_text_reader]") {
     CHECK(error_of("") == "Unexpected end when reading JSON. Path '', line 0, position 0.");
     CHECK(error_of("  ") == "Unexpected end when reading JSON. Path '', line 1, position 2.");
@@ -265,7 +262,7 @@ TEST_CASE("multiple root values with SupportMultipleContent", "[json_text_reader
           std::vector<Token>{{T::Boolean, true}, {T::StartObject}, {T::EndObject}, {T::StartArray},
                              {T::Null, {}, "[0]"}, {T::EndArray}});
 
-    // Newtonsoft also accepts commas between root values.
+    // Commas between root values are accepted too.
     JsonTextReader commas("true,false");
     commas.SupportMultipleContent(true);
     CHECK(read_all(commas) == std::vector<Token>{{T::Boolean, true}, {T::Boolean, false}});

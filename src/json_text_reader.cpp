@@ -46,12 +46,47 @@ int hex_digit(char c) noexcept {
     return -1;
 }
 
-// The length of the UTF-8 sequence that starts with `lead`, or 1 if invalid.
-std::size_t utf8_length(unsigned char lead) noexcept {
-    if (lead >= 0xF0 && lead < 0xF8) return 4;
-    if (lead >= 0xE0) return lead < 0xF0 ? 3 : 1;
-    if (lead >= 0xC0) return 2;
-    return 1;
+struct utf8_sequence {
+    std::size_t length; // bytes in the character, or in the bad part if !valid
+    bool valid;
+};
+
+// Checks the UTF-8 sequence at `pos` against Unicode's well-formed table
+// (Table 3-7). An invalid sequence's length is its maximal subpart: the lead
+// byte and the continuation bytes that fit, never less than 1.
+utf8_sequence check_utf8(std::string_view text, std::size_t pos) noexcept {
+    const auto lead = static_cast<unsigned char>(text[pos]);
+    if (lead < 0x80) {
+        return {1, true};
+    }
+    std::size_t continuation = 0;
+    unsigned char low = 0x80;  // allowed range of the second byte
+    unsigned char high = 0xBF;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        continuation = 1;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        continuation = 2;
+        if (lead == 0xE0) low = 0xA0;  // no overlong forms
+        if (lead == 0xED) high = 0x9F; // no surrogates
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        continuation = 3;
+        if (lead == 0xF0) low = 0x90;  // no overlong forms
+        if (lead == 0xF4) high = 0x8F; // nothing above U+10FFFF
+    } else {
+        return {1, false};
+    }
+    for (std::size_t i = 1; i <= continuation; ++i) {
+        if (pos + i >= text.size()) {
+            return {i, false};
+        }
+        const auto byte = static_cast<unsigned char>(text[pos + i]);
+        if (byte < low || byte > high) {
+            return {i, false};
+        }
+        low = 0x80;
+        high = 0xBF;
+    }
+    return {continuation + 1, true};
 }
 
 } // namespace
@@ -268,11 +303,25 @@ std::string JsonTextReader::read_string(char quote) {
             run_start = pos_;
             continue;
         }
-        if (static_cast<unsigned char>(c) < 0x20) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20) {
             throw CreateException(std::format("Invalid control character in string: U+{:04X}.",
-                                              static_cast<unsigned>(c)));
+                                              static_cast<unsigned>(byte)));
         }
-        ++pos_;
+        if (byte < 0x80) {
+            ++pos_;
+            continue;
+        }
+        const auto sequence = check_utf8(text_, pos_);
+        if (!sequence.valid) {
+            std::string bytes;
+            for (std::size_t i = 0; i < sequence.length; ++i) {
+                std::format_to(std::back_inserter(bytes), "{}0x{:02X}", i == 0 ? "" : " ",
+                               static_cast<unsigned char>(text_[pos_ + i]));
+            }
+            throw CreateException(std::format("Invalid UTF-8 sequence in string: {}.", bytes));
+        }
+        pos_ += sequence.length;
     }
 }
 
@@ -294,7 +343,7 @@ void JsonTextReader::read_escape(std::string& out) {
     case 'u': break;
     default: {
         const std::string shown = character_at(pos_);
-        pos_ += utf8_length(static_cast<unsigned char>(c));
+        pos_ += check_utf8(text_, pos_).length;
         throw CreateException(std::format("Bad JSON escape sequence: \\{}.", shown));
     }
     }
@@ -306,7 +355,7 @@ void JsonTextReader::read_escape(std::string& out) {
         code = replacement_character;
     } else if (is_high_surrogate(code)) {
         while (true) {
-            // Newtonsoft needs at least one character after "\u" to look ahead.
+            // Look for "\u" plus at least one more character.
             if (pos_ + 2 < text_.size() && text_[pos_] == '\\' && text_[pos_ + 1] == 'u') {
                 pos_ += 2;
                 const char32_t next = read_hex4();
@@ -330,8 +379,8 @@ void JsonTextReader::read_escape(std::string& out) {
 }
 
 char32_t JsonTextReader::read_hex4() {
-    // Like Newtonsoft, require one more character after the four digits; a
-    // string always has at least its closing quote there.
+    // Require one more character after the four digits; a string always has
+    // at least its closing quote there.
     if (pos_ + 4 >= text_.size()) {
         throw CreateException("Unexpected end while parsing Unicode escape sequence.");
     }
@@ -342,7 +391,7 @@ char32_t JsonTextReader::read_hex4() {
             std::string shown;
             for (std::size_t j = 0, at = pos_; j < 4 && at < text_.size(); ++j) {
                 shown += character_at(at);
-                at += utf8_length(static_cast<unsigned char>(text_[at]));
+                at += check_utf8(text_, at).length;
             }
             throw CreateException(std::format("Invalid Unicode escape sequence: \\u{}.", shown));
         }
@@ -419,7 +468,12 @@ std::string JsonTextReader::character_at(std::size_t pos) const {
     if (byte < 0x20 || byte == 0x7F) {
         return std::format("\\u{:04x}", static_cast<unsigned>(byte));
     }
-    return std::string(text_.substr(pos, utf8_length(byte)));
+    const auto sequence = check_utf8(text_, pos);
+    if (!sequence.valid) {
+        // Keep invalid UTF-8 out of the message.
+        return std::format("\\x{:02X}", static_cast<unsigned>(byte));
+    }
+    return std::string(text_.substr(pos, sequence.length));
 }
 
 void JsonTextReader::throw_unexpected_character(std::size_t pos) const {

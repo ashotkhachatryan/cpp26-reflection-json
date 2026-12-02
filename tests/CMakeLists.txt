@@ -5,6 +5,7 @@ add_executable(reflect_json_tests
   core/json_reader_test.cpp
   core/json_text_reader_test.cpp
   core/json_text_reader_strings_test.cpp
+  core/json_text_reader_utf8_test.cpp
   core/json_token_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE
   reflect_json::core reflect_json_warnings Catch2::Catch2WithMain)

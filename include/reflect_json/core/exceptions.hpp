@@ -18,7 +18,7 @@ struct LineInfo {
     int LinePosition = 0;
 };
 
-/// Builds an error message the way Newtonsoft.Json does:
+/// Builds an error message of the form
 /// `"<message>. Path '<path>', line <l>, position <p>."`.
 ///
 /// The message is trimmed and gets a full stop if it lacks one. When it ends
@@ -32,7 +32,7 @@ std::string format_message(std::string_view message, std::string_view path,
 /// The base class of every exception reflect_json throws.
 ///
 /// To wrap another exception, throw with `std::throw_with_nested` and read it
-/// back with `std::rethrow_if_nested` (Newtonsoft's InnerException).
+/// back with `std::rethrow_if_nested`.
 class JsonException : public std::runtime_error {
 public:
     /// Creates an exception with the message exactly as given.

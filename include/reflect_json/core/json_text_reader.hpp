@@ -13,16 +13,16 @@ namespace reflect_json {
 ///
 /// The text must stay alive while the reader uses it. Strings must be UTF-8.
 ///
-/// The reader is strict for now: it accepts RFC 8259 JSON only. Newtonsoft's
-/// lenient extensions (comments, single quotes, trailing commas, the `\'`
-/// escape and others) come with M7. Where Newtonsoft's reader returns false
-/// at an unexpected end of input, this one throws.
+/// The reader is strict for now: it accepts RFC 8259 JSON only. Lenient
+/// extensions (comments, single quotes, trailing commas, the `\'` escape and
+/// others) come with M7. An unexpected end of input throws.
 ///
+/// Bytes inside strings must be valid UTF-8; an invalid sequence throws.
 /// Escape sequences are decoded to UTF-8. A `\u` escape for half of a
 /// surrogate pair that has no other half becomes U+FFFD (D15).
 ///
-/// LineNumber() and LinePosition() count like .NET: positions are in UTF-16
-/// code units, so a character outside the Basic Multilingual Plane counts 2.
+/// LinePosition() counts UTF-16 code units, so a character outside the Basic
+/// Multilingual Plane counts 2.
 class JsonTextReader : public JsonReader {
 public:
     /// Creates a reader over `json`. The text is not copied.
@@ -57,8 +57,9 @@ private:
     void process_line_feed();
     void process_carriage_return();
     [[nodiscard]] bool at_end() const noexcept { return pos_ >= text_.size(); }
-    /// The character at `pos` for an error message: its UTF-8 text, or a
-    /// `\uXXXX` escape for a control character (a NUL would end `what()`).
+    /// The character at `pos` for an error message: its UTF-8 text, a
+    /// `\uXXXX` escape for a control character (a NUL would end `what()`),
+    /// or `\xXX` for a byte that doesn't start valid UTF-8.
     [[nodiscard]] std::string character_at(std::size_t pos) const;
     [[noreturn]] void throw_unexpected_character(std::size_t pos) const;
     [[noreturn]] void throw_unexpected_end() const;

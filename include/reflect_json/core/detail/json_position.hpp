@@ -10,7 +10,7 @@ namespace reflect_json::detail {
 /// The kind of container a position is in.
 enum class container_type { none, object, array, constructor };
 
-/// The name used in messages, matching Newtonsoft's JsonContainerType.
+/// The name used in messages, such as "Object".
 [[nodiscard]] std::string_view to_string(container_type type) noexcept;
 
 /// One level of the path: a property of an object or an index in an array

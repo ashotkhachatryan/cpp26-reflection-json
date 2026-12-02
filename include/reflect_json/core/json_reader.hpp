@@ -15,7 +15,7 @@
 
 namespace reflect_json {
 
-/// The value of the current token, Newtonsoft's `object Value`.
+/// The value of the current token.
 ///
 /// - no value (`std::monostate`): structural tokens, `Null`, `Undefined`;
 /// - `bool`: `Boolean`;
@@ -36,7 +36,7 @@ using TokenValue = std::variant<std::monostate, bool, std::int64_t, std::uint64_
 /// closed by the matching token.
 class JsonReader {
 public:
-    /// Where the reader is in the JSON. Newtonsoft's `JsonReader.State`.
+    /// Where the reader is in the JSON.
     enum class State {
         Start,            ///< Before the first token, or between values with SupportMultipleContent.
         Complete,         ///< Reading has finished.
