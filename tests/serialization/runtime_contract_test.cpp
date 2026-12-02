@@ -23,7 +23,7 @@ struct Base {
 };
 
 struct Item : Base {
-    [[=JsonProperty{.PropertyName = str("item_name"), .Order = 3}]] std::string Name;
+    [[=JsonProperty{.PropertyName = str("item_name"), .Order = -1}]] std::string Name;
     [[=JsonRequired{}]] int Count = 0;
     [[=JsonProperty{.Required = Required::AllowNull,
                     .NullValueHandling = NullValueHandling::Ignore,
@@ -65,7 +65,7 @@ TEST_CASE("the table carries the annotation settings", "[runtime_contract]") {
     const auto& properties = runtime_contract_of<Item>().properties();
     CHECK(!properties[0].required.has_value);
     CHECK(!properties[0].order.has_value);
-    CHECK(properties[1].order.value_or(0) == 3);
+    CHECK(properties[1].order.value_or(0) == -1);
     // JsonRequired means Required::Always.
     CHECK(properties[2].required.has_value);
     CHECK(properties[2].required.value == Required::Always);

@@ -23,18 +23,30 @@ consteval std::string_view property_name_of(std::meta::info member) {
                                            : std::meta::identifier_of(member);
 }
 
-/// The public, named, non-static data members of `type` and of its public
-/// bases that aren't marked JsonIgnore, bases first and each class in
-/// declaration order.
-consteval void collect_members(std::meta::info type, std::vector<std::meta::info>& out) {
+/// Whether a member is serialized under `mode`. JsonIgnore always leaves it
+/// out; JsonProperty or JsonRequired always take it in, even when it isn't
+/// public; otherwise OptOut takes public members, OptIn none and Fields all.
+consteval bool is_selected(std::meta::info member, MemberSerialization mode) {
+    if (!std::meta::has_identifier(member) || is_ignored(member)) {
+        return false;
+    }
+    if (mode == MemberSerialization::Fields || has_annotation<JsonProperty>(member) || is_marked_required(member)) {
+        return true;
+    }
+    return mode == MemberSerialization::OptOut && std::meta::is_public(member);
+}
+
+/// The named, non-static data members of `type` and of its public bases
+/// that `mode` selects, bases first and each class in declaration order.
+consteval void collect_members(std::meta::info type, MemberSerialization mode, std::vector<std::meta::info>& out) {
     const auto ctx = std::meta::access_context::unchecked();
     for (const std::meta::info base : std::meta::bases_of(type, ctx)) {
         if (std::meta::is_public(base)) {
-            collect_members(std::meta::type_of(base), out);
+            collect_members(std::meta::type_of(base), mode, out);
         }
     }
     for (const std::meta::info member : std::meta::nonstatic_data_members_of(type, ctx)) {
-        if (std::meta::is_public(member) && std::meta::has_identifier(member) && !is_ignored(member)) {
+        if (is_selected(member, mode)) {
             out.push_back(member);
         }
     }
@@ -119,7 +131,8 @@ consteval member_list resolve_member_names(std::vector<std::meta::info> members)
 
 consteval member_list member_list_of(std::meta::info type) {
     std::vector<std::meta::info> members;
-    collect_members(type, members);
+    // The class's own MemberSerialization applies to its base members too.
+    collect_members(type, json_object_of(type).MemberSerialization.value_or(MemberSerialization::OptOut), members);
     return resolve_member_names(std::move(members));
 }
 

@@ -398,6 +398,9 @@ runtime_object_contract make_runtime_contract() {
         }
         properties.push_back(std::move(property));
     }
+    // Members with an Order follow those without, which count as -1, in
+    // order; equal orders keep their declaration order.
+    std::ranges::stable_sort(properties, {}, [](const runtime_property& p) { return p.order.value_or(-1); });
     runtime_object_contract contract(std::move(properties));
     contract.missing_member_handling = missing_member_handling;
     return contract;
