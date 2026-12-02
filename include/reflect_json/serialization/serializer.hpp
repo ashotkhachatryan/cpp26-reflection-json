@@ -361,17 +361,15 @@ private:
     template <typename T>
     [[nodiscard]] T deserialize_value(JsonReader& reader) const {
         const detail::serialization_context context = this->context();
-        T result{};
         if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader)) {
             if constexpr (category_of<T> == type_category::nullable) {
-                return result;
+                return T{};
             } else {
                 detail::throw_serialization_error(reader, std::string("No JSON content found and type '") +
                                                               detail::type_name<T> + "' is not nullable.");
             }
         }
-        detail::read_current(reader, result, context);
-        return result;
+        return detail::create_value<T>(reader, context);
     }
 
     template <typename T>

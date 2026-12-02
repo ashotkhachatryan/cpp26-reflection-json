@@ -21,6 +21,7 @@ add_executable(reflect_json_tests
   core/json_token_test.cpp
   core/json_writer_test.cpp
   serialization/annotations_test.cpp
+  serialization/constructor_test.cpp
   serialization/contract_test.cpp
   serialization/default_value_handling_test.cpp
   serialization/deserialize_collections_test.cpp
@@ -60,6 +61,12 @@ add_compile_fail_test(renamed_duplicate compile_fail/renamed_duplicate.cpp
   "the JSON property name 'id' is used twice in 'Clash'")
 add_compile_fail_test(naming_collision compile_fail/naming_collision.cpp
   "the JSON property name 'value' is used twice in 'Clash'")
+add_compile_fail_test(private_constructor compile_fail/private_constructor.cpp
+  "the constructor of 'Hidden' that reading would use isn't public")
+add_compile_fail_test(ambiguous_constructor compile_fail/ambiguous_constructor.cpp
+  "unable to find a constructor to use for type 'Ambiguous'")
+add_compile_fail_test(two_json_constructors compile_fail/two_json_constructors.cpp
+  "more than one constructor of 'Twice' is marked JsonConstructor")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
 

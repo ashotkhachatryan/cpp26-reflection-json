@@ -1,0 +1,345 @@
+// Creating values while reading, including classes that have no default
+// constructor. Included at the end of deserializer.hpp.
+#pragma once
+
+#include <reflect_json/core/json_text_reader.hpp>
+#include <reflect_json/core/json_text_writer.hpp>
+#include <reflect_json/serialization/deserializer.hpp>
+
+#include <array>
+#include <cstddef>
+#include <meta>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace reflect_json::detail {
+
+/// A constructor reading may use: not a copy or move constructor, and not
+/// deleted.
+consteval bool is_candidate_constructor(std::meta::info member) {
+    return std::meta::is_constructor(member) && !std::meta::is_copy_constructor(member) &&
+           !std::meta::is_move_constructor(member) && !std::meta::is_deleted(member);
+}
+
+/// The constructor reading creates a class with, or a null reflection to
+/// default-construct it; or why there is none.
+struct constructor_choice {
+    std::meta::info constructor;
+    std::string error;
+};
+
+/// Picks a class's constructor: the one marked JsonConstructor, else the
+/// default constructor, else its only public constructor.
+consteval constructor_choice choose_constructor(std::meta::info type) {
+    const std::string name(std::meta::display_string_of(type));
+    const std::string not_public = "reflect_json: the constructor of '" + name +
+                                   "' that reading would use isn't public; make it public, or create the type "
+                                   "with a factory function in a JsonConverter";
+    std::vector<std::meta::info> marked;
+    std::vector<std::meta::info> candidates;
+    bool any_not_public = false;
+    for (const std::meta::info member : std::meta::members_of(type, std::meta::access_context::unchecked())) {
+        if (!is_candidate_constructor(member)) {
+            continue;
+        }
+        if (has_annotation<JsonConstructor>(member)) {
+            marked.push_back(member);
+        }
+        if (std::meta::is_public(member)) {
+            candidates.push_back(member);
+        } else {
+            any_not_public = true;
+        }
+    }
+    std::meta::info chosen{};
+    if (marked.size() > 1) {
+        return {{}, "reflect_json: more than one constructor of '" + name + "' is marked JsonConstructor"};
+    }
+    if (marked.size() == 1) {
+        if (!std::meta::is_public(marked[0])) {
+            return {{}, not_public};
+        }
+        chosen = marked[0];
+    } else if (std::meta::is_default_constructible_type(type)) {
+        return {};
+    } else if (candidates.size() == 1) {
+        chosen = candidates[0];
+    } else if (candidates.empty() && any_not_public) {
+        return {{}, not_public};
+    } else {
+        return {{}, "reflect_json: unable to find a constructor to use for type '" + name +
+                        "'. A class should either have a default constructor, one constructor with arguments or a "
+                        "constructor marked with the JsonConstructor annotation"};
+    }
+    if (std::meta::parameters_of(chosen).empty()) {
+        return {};
+    }
+    for (const std::meta::info parameter : std::meta::parameters_of(chosen)) {
+        if (!std::meta::has_identifier(parameter)) {
+            return {{}, "reflect_json: every parameter of the constructor reading uses for '" + name +
+                            "' needs a name (and the same name in every declaration)"};
+        }
+    }
+    return {chosen, {}};
+}
+
+/// Why T can't be created while reading, or an empty string.
+template <typename T>
+inline constexpr const char* constructor_error = std::define_static_string(choose_constructor(^^T).error);
+
+/// Whether reading creates T through a constructor with parameters.
+template <typename T>
+inline constexpr bool uses_constructor = choose_constructor(^^T).constructor != std::meta::info{};
+
+/// The parameters of the constructor reading creates T with.
+template <typename T>
+inline constexpr auto constructor_parameters =
+    std::define_static_array(std::meta::parameters_of(choose_constructor(^^T).constructor));
+
+/// No member: the parameter matches none.
+inline constexpr std::size_t no_member = static_cast<std::size_t>(-1);
+
+/// What reading needs to know about one constructor parameter.
+struct parameter_entry {
+    /// The JSON name the parameter reads.
+    const char* name;
+    /// The member it sets, by index in object_contract<T>::members, or
+    /// no_member.
+    std::size_t member;
+};
+
+/// For each parameter: its JSON name and the member it matches. A
+/// parameter matches a member of the same type whose name is the same
+/// ignoring ASCII case, and then reads that member's JSON name. Otherwise
+/// its name comes from its own JsonProperty, or from its identifier, through
+/// the class's naming strategy.
+template <typename T>
+consteval std::vector<parameter_entry> make_parameter_entries() {
+    constexpr auto strategy = naming_strategy_of<T>();
+    std::vector<parameter_entry> entries;
+    for (const std::meta::info parameter : constructor_parameters<T>) {
+        const std::string_view identifier = std::meta::identifier_of(parameter);
+        std::size_t member = no_member;
+        for (std::size_t j = 0; j < object_contract<T>::members.size(); ++j) {
+            const std::meta::info candidate = object_contract<T>::members[j];
+            if (equals_ignoring_ascii_case(std::meta::identifier_of(candidate), identifier) &&
+                std::meta::remove_cvref(std::meta::type_of(candidate)) ==
+                    std::meta::remove_cvref(std::meta::type_of(parameter))) {
+                member = j;
+                break;
+            }
+        }
+        const JsonProperty annotation = json_property_of(parameter);
+        std::string name;
+        if (annotation.PropertyName.has_value) {
+            name = strategy.GetPropertyName(annotation.PropertyName.value, true);
+        } else if (member != no_member) {
+            name = copy_to_string(object_contract<T>::names[member]);
+        } else {
+            name = strategy.GetPropertyName(identifier, false);
+        }
+        entries.push_back({std::define_static_string(name), member});
+    }
+    return entries;
+}
+
+template <typename T>
+inline constexpr auto parameter_entries = std::define_static_array(make_parameter_entries<T>());
+
+/// The fewest arguments a call needs: the parameters before the last run
+/// of parameters with default arguments.
+template <typename T>
+inline constexpr std::size_t required_argument_count = [] consteval {
+    std::size_t count = constructor_parameters<T>.size();
+    while (count > 0 && std::meta::has_default_argument(constructor_parameters<T>[count - 1])) {
+        --count;
+    }
+    return count;
+}();
+
+template <typename T, std::size_t I>
+using parameter_type_t = std::remove_cvref_t<typename[:std::meta::type_of(constructor_parameters<T>[I]):]>;
+
+/// A slot per parameter for the value read for it, if any.
+template <typename T>
+using parameter_values_t = decltype([]<std::size_t... I>(std::index_sequence<I...>) {
+    return std::tuple<std::optional<parameter_type_t<T, I>>...>{};
+}(std::make_index_sequence<constructor_parameters<T>.size()>()));
+
+/// The index of the parameter that reads a JSON name: an exact match
+/// first, then one that differs only in ASCII case. no_member if none.
+template <typename T>
+std::size_t find_parameter(std::string_view name) {
+    constexpr auto& entries = parameter_entries<T>;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (std::string_view(entries[i].name) == name) {
+            return i;
+        }
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (equals_ignoring_ascii_case(entries[i].name, name)) {
+            return i;
+        }
+    }
+    return no_member;
+}
+
+/// Reads the value after a property name into parameter I's slot. A null
+/// is skipped when the call's NullValueHandling is Ignore.
+template <typename T, std::size_t I>
+void read_parameter(JsonReader& reader, parameter_values_t<T>& values, const serialization_context& context) {
+    using P = parameter_type_t<T, I>;
+    if (!advance_for<P>(reader)) {
+        throw_serialization_error(reader, "Unexpected end when deserializing value.");
+    }
+    const JsonToken token = reader.TokenType();
+    if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
+        context.null_value_handling == NullValueHandling::Ignore) {
+        return;
+    }
+    std::get<I>(values).emplace(create_value<P>(reader, context));
+}
+
+template <typename T>
+inline constexpr auto parameter_readers = []<std::size_t... I>(std::index_sequence<I...>) {
+    return std::array<void (*)(JsonReader&, parameter_values_t<T>&, const serialization_context&), sizeof...(I)>{
+        &read_parameter<T, I>...};
+}(std::make_index_sequence<constructor_parameters<T>.size()>());
+
+/// The argument for parameter I: the value read for it, or a
+/// value-initialized one.
+template <typename T, std::size_t I>
+parameter_type_t<T, I> take_argument(parameter_values_t<T>& values) {
+    auto& slot = std::get<I>(values);
+    if (slot) {
+        return std::move(*slot);
+    }
+    return parameter_type_t<T, I>{};
+}
+
+/// Calls the constructor with the first K arguments, leaving the rest to
+/// their default arguments.
+template <typename T, std::size_t K>
+T construct_with(parameter_values_t<T>& values) {
+    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return T(take_argument<T, I>(values)...);
+    }(std::make_index_sequence<K>());
+}
+
+template <typename T>
+inline constexpr auto constructors_by_count = []<std::size_t... K>(std::index_sequence<K...>) {
+    return std::array<T (*)(parameter_values_t<T>&), sizeof...(K)>{
+        &construct_with<T, required_argument_count<T> + K>...};
+}(std::make_index_sequence<constructor_parameters<T>.size() - required_argument_count<T> + 1>());
+
+/// Reads a JSON object into a new T through its constructor. Properties
+/// that name parameters become arguments; trailing parameters without a
+/// value keep their default arguments, and others get value-initialized
+/// values. Properties for other members are kept as JSON text and read
+/// into the new object after it is constructed (so errors in them report
+/// positions within that value).
+template <typename T>
+T read_with_constructor(JsonReader& reader, const serialization_context& context) {
+    if (reader.TokenType() != JsonToken::StartObject) {
+        if (reader.TokenType() == JsonToken::StartArray) {
+            throw_serialization_error(reader, std::string("Cannot deserialize the current JSON array (e.g. [1,2,3]) "
+                                                          "into type '") +
+                                                  type_name<T> +
+                                                  "' because the type requires a JSON object (e.g. "
+                                                  "{\"name\":\"value\"}) to deserialize correctly.");
+        }
+        throw_conversion_error<T>(reader);
+    }
+    constexpr std::size_t parameter_count = constructor_parameters<T>.size();
+    const runtime_object_contract& contract = runtime_contract_of<T>();
+    const auto& properties = contract.properties();
+    // The property each parameter sets, if any.
+    std::array<std::size_t, parameter_count> parameter_property{};
+    std::vector<bool> set_by_parameter(properties.size(), false);
+    for (std::size_t i = 0; i < parameter_count; ++i) {
+        parameter_property[i] = no_member;
+        for (std::size_t p = 0; p < properties.size(); ++p) {
+            if (properties[p].member_index == parameter_entries<T>[i].member) {
+                parameter_property[i] = p;
+                set_by_parameter[p] = true;
+            }
+        }
+    }
+
+    parameter_values_t<T> values;
+    std::size_t argument_count = 0;
+    std::vector<presence> presences(properties.size(), presence::none);
+    std::vector<std::pair<const runtime_property*, std::string>> later;
+    bool ended = false;
+    while (read_skipping_comments(reader)) {
+        if (reader.TokenType() == JsonToken::EndObject) {
+            ended = true;
+            break;
+        }
+        const auto& name = std::get<std::string>(reader.Value());
+        if (const std::size_t parameter = find_parameter<T>(name); parameter != no_member) {
+            parameter_readers<T>[parameter](reader, values, context);
+            argument_count = std::max(argument_count, parameter + 1);
+            if (parameter_property[parameter] != no_member) {
+                const JsonToken token = reader.TokenType();
+                presences[parameter_property[parameter]] =
+                    token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
+            }
+        } else if (const runtime_property* property = contract.find(name)) {
+            if (!reader.Read()) {
+                break;
+            }
+            const JsonToken token = reader.TokenType();
+            presences[static_cast<std::size_t>(property - properties.data())] =
+                token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
+            std::string text;
+            JsonTextWriter writer(text);
+            writer.WriteToken(reader);
+            writer.Close();
+            later.emplace_back(property, std::move(text));
+        } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
+            throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
+                                                  type_name<T> + "'");
+        } else {
+            reader.Skip();
+        }
+    }
+    if (!ended) {
+        throw_serialization_error(reader, "Unexpected end when deserializing object.");
+    }
+
+    const std::size_t count = std::max(argument_count, required_argument_count<T>);
+    T result = constructors_by_count<T>[count - required_argument_count<T>](values);
+    for (const auto& [property, text] : later) {
+        JsonTextReader value_reader(text);
+        property->read(value_reader, property->address_in(&result), *property, context);
+    }
+    for (std::size_t i = 0; i < properties.size(); ++i) {
+        end_property(reader, result, properties[i], presences[i], context, !set_by_parameter[i]);
+    }
+    return result;
+}
+
+template <typename T>
+T create_value(JsonReader& reader, const serialization_context& context) {
+    if constexpr (category_of<T> == type_category::object) {
+        static_assert(constructor_error<T>[0] == '\0', std::string_view(constructor_error<T>));
+        if constexpr (uses_constructor<T>) {
+            return read_with_constructor<T>(reader, context);
+        } else {
+            T value{};
+            read_current(reader, value, context);
+            return value;
+        }
+    } else {
+        T value{};
+        read_current(reader, value, context);
+        return value;
+    }
+}
+
+} // namespace reflect_json::detail

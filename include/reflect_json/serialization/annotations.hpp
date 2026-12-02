@@ -40,6 +40,10 @@ struct JsonIgnore {};
 /// Makes a member required: it must be present and not null.
 struct JsonRequired {};
 
+/// Picks the constructor that reading creates the class with, when it has
+/// more than one or has a default constructor too. It must be public.
+struct JsonConstructor {};
+
 /// The value a member counts as having by default, for DefaultValueHandling.
 template <typename T>
 struct DefaultValue {

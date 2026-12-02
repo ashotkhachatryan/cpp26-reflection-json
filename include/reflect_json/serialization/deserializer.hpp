@@ -160,6 +160,12 @@ bool advance_for(JsonReader& reader) {
 template <typename T>
 void read_current(JsonReader& reader, T& out, const serialization_context& context);
 
+/// Creates a T from the reader's current token: default-constructed and
+/// then read into, or through the constructor reading picks for it (see
+/// construction.hpp).
+template <typename T>
+T create_value(JsonReader& reader, const serialization_context& context);
+
 /// Reads the next value into `out`.
 template <typename T>
 void read_value(JsonReader& reader, T& out, const serialization_context& context) {
@@ -268,7 +274,8 @@ void read_property_value(JsonReader& reader, M& target, const runtime_property& 
         property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
         return;
     }
-    if constexpr (deeply_equality_comparable<M>() && std::is_move_assignable_v<M> && !std::is_array_v<M>) {
+    if constexpr (deeply_equality_comparable<M>() && std::is_move_assignable_v<M> && !std::is_array_v<M> &&
+                  std::is_default_constructible_v<M>) {
         const DefaultValueHandling handling = property.resolved_default_value_handling(context);
         if (has_flag(handling, DefaultValueHandling::Ignore) && !has_flag(handling, DefaultValueHandling::Populate) &&
             token != JsonToken::StartObject && token != JsonToken::StartArray) {
@@ -322,13 +329,14 @@ enum class presence : unsigned char { none, null, value };
 /// whose DefaultValueHandling includes Populate gets its default.
 template <typename T>
 void end_property(const JsonReader& reader, T& out, const runtime_property& property, presence found,
-                  const serialization_context& context) {
+                  const serialization_context& context, bool may_populate = true) {
     const Required required = property.required.value_or(Required::Default);
     if (found == presence::none) {
         if (required == Required::AllowNull || required == Required::Always) {
             throw_serialization_error(reader, "Required property '" + property.property_name + "' not found in JSON.");
         }
-        if (has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate)) {
+        if (may_populate &&
+            has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate)) {
             property.set_default(property.address_in(&out));
         }
     } else if (found == presence::null) {
@@ -444,9 +452,7 @@ void read_sequence(JsonReader& reader, T& out, const serialization_context& cont
             }
             read_current(reader, out[count], context);
         } else {
-            E element{};
-            read_current(reader, element, context);
-            append_element(out, std::move(element));
+            append_element(out, create_value<E>(reader, context));
         }
         ++count;
     }
@@ -529,8 +535,10 @@ void read_map(JsonReader& reader, T& out, const serialization_context& context) 
             throw_serialization_error(reader, "Could not convert string '" + name + "' to dictionary key type '" +
                                                   type_name<K> + "'.");
         }
-        V value{};
-        read_value(reader, value, context);
+        if (!advance_for<V>(reader)) {
+            throw_serialization_error(reader, "Unexpected end when deserializing value.");
+        }
+        V value = create_value<V>(reader, context);
         if constexpr (requires { out.insert_or_assign(*key, std::move(value)); }) {
             out.insert_or_assign(*key, std::move(value));
         } else {
@@ -594,16 +602,11 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             // An existing value is reused and filled in.
             read_current(reader, *out, context);
         } else if constexpr (std::same_as<T, std::optional<V>>) {
-            out.emplace();
-            read_current(reader, *out, context);
+            out.emplace(create_value<V>(reader, context));
         } else if constexpr (std::same_as<T, std::shared_ptr<V>>) {
-            auto value = std::make_shared<V>();
-            read_current(reader, *value, context);
-            out = std::move(value);
+            out = std::make_shared<V>(create_value<V>(reader, context));
         } else {
-            auto value = std::make_unique<V>();
-            read_current(reader, *value, context);
-            out = std::move(value);
+            out = std::make_unique<V>(create_value<V>(reader, context));
         }
         return;
     } else {
@@ -660,8 +663,6 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
         } else if constexpr (category == type_category::tuple) {
             read_tuple(reader, out, context);
         } else if constexpr (category == type_category::object) {
-            static_assert(std::is_default_constructible_v<T>,
-                          "reflect_json: deserializing a class needs a default constructor");
             read_object(reader, out, context);
         } else {
             static_assert(always_false_reading<T>, "reflect_json: this type can't be deserialized");
@@ -670,3 +671,5 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
 }
 
 } // namespace reflect_json::detail
+
+#include <reflect_json/serialization/construction.hpp>

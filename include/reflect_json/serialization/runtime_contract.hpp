@@ -22,7 +22,7 @@
 namespace reflect_json::detail {
 
 /// Whether two names are equal ignoring ASCII case.
-inline bool equals_ignoring_ascii_case(std::string_view a, std::string_view b) noexcept {
+constexpr bool equals_ignoring_ascii_case(std::string_view a, std::string_view b) noexcept {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
     return std::ranges::equal(a, b, {}, lower, lower);
 }
@@ -33,6 +33,8 @@ struct runtime_property {
     std::string property_name;
     /// The C++ member's own name.
     std::string_view underlying_name;
+    /// The member's index in object_contract<T>::members.
+    std::size_t member_index = 0;
     /// Whether reading may set the member (false for const and reference
     /// members, whose properties are skipped when read).
     bool writable = true;
@@ -367,6 +369,7 @@ runtime_object_contract make_runtime_contract() {
         runtime_property property;
         property.property_name = summary.name;
         property.underlying_name = summary.underlying_name;
+        property.member_index = index;
         property.writable = summary.writable;
         property.required = summary.marked_required ? setting<Required>(Required::Always)
                             : annotation.Required.has_value ? annotation.Required
