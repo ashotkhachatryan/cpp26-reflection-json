@@ -49,6 +49,12 @@ public:
 template <typename Converter, auto... Parameters>
 struct JsonConverterAttribute {};
 
+/// Attaches a converter for the elements of a container member (the
+/// values, for a map): `[[=JsonItemConverter<X>{}]]`. `Parameters` are
+/// passed to X's constructor.
+template <typename Converter, auto... Parameters>
+struct JsonItemConverter {};
+
 namespace detail {
 
 /// The serializer converters get when a call has none at hand.
@@ -65,6 +71,10 @@ struct converter_of<JsonConverterAttribute<Converter, Parameters...>> {
         return converter;
     }
 };
+
+template <typename Converter, auto... Parameters>
+struct converter_of<JsonItemConverter<Converter, Parameters...>>
+    : converter_of<JsonConverterAttribute<Converter, Parameters...>> {};
 
 } // namespace detail
 

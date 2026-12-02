@@ -71,6 +71,8 @@ add_compile_fail_test(two_json_constructors compile_fail/two_json_constructors.c
   "more than one constructor of 'Twice' is marked JsonConstructor")
 add_compile_fail_test(converter_wrong_type compile_fail/converter_wrong_type.cpp
   "names a converter that doesn't derive from")
+add_compile_fail_test(item_converter_on_scalar compile_fail/item_converter_on_scalar.cpp
+  "JsonItemConverter goes on a member that is a sequence or a map")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
 

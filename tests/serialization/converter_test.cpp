@@ -4,6 +4,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -112,7 +114,38 @@ struct Package {
     std::optional<Version> Next = {};
 };
 
+struct Scores {
+    [[=JsonItemConverter<ScaledConverter, 10>{}]] std::vector<int> List;
+    [[=JsonItemConverter<ScaledConverter, 10>{}]] std::map<std::string, int> Named;
+    [[=JsonItemConverter<ScaledConverter, 10>{}]] std::array<int, 2> Pair = {};
+    [[=JsonItemConverter<WriteOnlyConverter>{}]] std::vector<int> Tagged;
+};
+
 } // namespace
+
+TEST_CASE("item converters convert each element", "[converter]") {
+    const Scores scores{.List = {1, 2}, .Named = {{"a", 3}}, .Pair = {4, 5}, .Tagged = {6}};
+    const std::string json = JsonConvert::SerializeObject(scores);
+    CHECK(json == R"({"List":[10,20],"Named":{"a":30},"Pair":[40,50],"Tagged":["#6"]})");
+    const auto read = JsonConvert::DeserializeObject<Scores>(
+        R"({"List":[70,80],"Named":{"b":90},"Pair":[10,20],"Tagged":[7]})");
+    CHECK(read.List == std::vector<int>{7, 8});
+    CHECK(read.Named.at("b") == 9);
+    CHECK(read.Pair == std::array<int, 2>{1, 2});
+    // CanRead false: the elements are read as usual.
+    CHECK(read.Tagged == std::vector<int>{7});
+}
+
+TEST_CASE("item converter members and null", "[converter]") {
+    CHECK_THROWS_WITH(JsonConvert::DeserializeObject<Scores>(R"({"List":null})"),
+                      StartsWith("Error converting value {null} to type"));
+    const auto read = JsonConvert::DeserializeObject<Scores>(
+        R"({"List":null})", JsonSerializerSettings{.NullValueHandling = NullValueHandling::Ignore});
+    CHECK(read.List.empty());
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Scores>(R"({"List":)"), JsonException);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Scores>(R"({"List":[1,)"), JsonException);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Scores>(R"({"Named":[1]})"), JsonSerializationException);
+}
 
 TEST_CASE("a type's converter writes and reads it everywhere", "[converter]") {
     CHECK(JsonConvert::SerializeObject(Version{1, 2}) == R"("1.2")");

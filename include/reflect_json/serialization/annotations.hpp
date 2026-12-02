@@ -121,6 +121,17 @@ consteval std::meta::info converter_annotation(std::meta::info target) {
     return {};
 }
 
+/// The JsonItemConverter on a member, or a null reflection.
+consteval std::meta::info item_converter_annotation(std::meta::info member) {
+    for (const std::meta::info annotation : std::meta::annotations_of(member)) {
+        const std::meta::info type = std::meta::remove_cv(std::meta::type_of(annotation));
+        if (std::meta::has_template_arguments(type) && std::meta::template_of(type) == ^^JsonItemConverter) {
+            return annotation;
+        }
+    }
+    return {};
+}
+
 /// Whether T, a class or enum, has a JsonConverterAttribute.
 template <typename T>
 inline constexpr bool has_type_converter = [] consteval {

@@ -169,6 +169,48 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
 template <typename T>
 T create_value(JsonReader& reader, const serialization_context& context);
 
+/// How containers read their elements: as the serializer reads any value.
+struct plain_items {
+    template <typename E>
+    static bool advance(JsonReader& reader) {
+        return advance_for<E>(reader);
+    }
+    template <typename E>
+    static E create(JsonReader& reader, const serialization_context& context) {
+        return create_value<E>(reader, context);
+    }
+    template <typename E>
+    static void read_into(JsonReader& reader, E& out, const serialization_context& context) {
+        read_current(reader, out, context);
+    }
+};
+
+/// How containers read their elements through an item converter.
+template <typename Attribute>
+struct converter_items {
+    template <typename E>
+    static bool advance(JsonReader& reader) {
+        return converter_from<E, Attribute>().CanRead() ? read_skipping_comments(reader) : advance_for<E>(reader);
+    }
+    template <typename E>
+    static E create(JsonReader& reader, const serialization_context& context) {
+        const JsonConverter<E>& converter = converter_from<E, Attribute>();
+        if (converter.CanRead()) {
+            return converter.ReadJson(reader, nullptr, serializer_of(context));
+        }
+        return create_value<E>(reader, context);
+    }
+    template <typename E>
+    static void read_into(JsonReader& reader, E& out, const serialization_context& context) {
+        const JsonConverter<E>& converter = converter_from<E, Attribute>();
+        if (converter.CanRead()) {
+            out = converter.ReadJson(reader, &out, serializer_of(context));
+        } else {
+            read_current(reader, out, context);
+        }
+    }
+};
+
 /// Reads the next value into `out`.
 template <typename T>
 void read_value(JsonReader& reader, T& out, const serialization_context& context) {
@@ -378,6 +420,34 @@ void read_member(JsonReader& reader, void* object, const runtime_property& prope
             return;
         }
         target.[:member:] = converter.ReadJson(reader, &target.[:member:], serializer_of(context));
+    } else if constexpr (item_converter_annotation(member) != std::meta::info{}) {
+        using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+        using Items =
+            converter_items<std::remove_cv_t<typename[:std::meta::type_of(item_converter_annotation(member)):]>>;
+        constexpr type_category category = category_of<M>;
+        static_assert(category == type_category::sequence || category == type_category::map,
+                      "reflect_json: JsonItemConverter goes on a member that is a sequence or a map");
+        T& target = *static_cast<T*>(object);
+        if (!advance_for<M>(reader)) {
+            throw_serialization_error(reader, "Unexpected end when deserializing value.");
+        }
+        const JsonToken token = reader.TokenType();
+        if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
+            property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
+            return;
+        }
+        if constexpr (category == type_category::sequence) {
+            if (token == JsonToken::StartArray) {
+                read_sequence<M, Items>(reader, target.[:member:], context);
+                return;
+            }
+        } else {
+            if (token == JsonToken::StartObject) {
+                read_map<M, Items>(reader, target.[:member:], context);
+                return;
+            }
+        }
+        read_current(reader, target.[:member:], context);
     } else {
         using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
         T& target = *static_cast<T*>(object);
@@ -498,7 +568,7 @@ void append_element(C& container, E&& element) {
 /// Reads a JSON array into a sequence. Growable sequences and sets keep
 /// what they hold and get the new elements added; a fixed-size array must
 /// get exactly as many elements as it has.
-template <typename T>
+template <typename T, typename Items>
 void read_sequence(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartArray) {
         if (reader.TokenType() == JsonToken::StartObject) {
@@ -509,7 +579,7 @@ void read_sequence(JsonReader& reader, T& out, const serialization_context& cont
     using E = element_type_t<T>;
     std::size_t count = 0;
     while (true) {
-        if (!advance_for<E>(reader)) {
+        if (!Items::template advance<E>(reader)) {
             throw_serialization_error(reader, "Unexpected end when deserializing array.");
         }
         if (reader.TokenType() == JsonToken::EndArray) {
@@ -521,9 +591,9 @@ void read_sequence(JsonReader& reader, T& out, const serialization_context& cont
                                                       std::string(type_name<T>) + "', which holds " +
                                                       std::to_string(std::size(out)) + ".");
             }
-            read_current(reader, out[count], context);
+            Items::read_into(reader, out[count], context);
         } else {
-            append_element(out, create_value<E>(reader, context));
+            append_element(out, Items::template create<E>(reader, context));
         }
         ++count;
     }
@@ -569,7 +639,7 @@ std::optional<K> key_from_string(std::string_view text) {
 
 /// Reads a JSON object into a map. A key already in the map gets the new
 /// value; the map's other entries stay.
-template <typename T>
+template <typename T, typename Items>
 void read_map(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartObject) {
         if (reader.TokenType() == JsonToken::StartArray) {
@@ -593,10 +663,10 @@ void read_map(JsonReader& reader, T& out, const serialization_context& context) 
             throw_serialization_error(reader, "Could not convert string '" + name + "' to dictionary key type '" +
                                                   type_name<K> + "'.");
         }
-        if (!advance_for<V>(reader)) {
+        if (!Items::template advance<V>(reader)) {
             throw_serialization_error(reader, "Unexpected end when deserializing value.");
         }
-        V value = create_value<V>(reader, context);
+        V value = Items::template create<V>(reader, context);
         if constexpr (requires { out.insert_or_assign(*key, std::move(value)); }) {
             out.insert_or_assign(*key, std::move(value));
         } else {
@@ -722,9 +792,9 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
         } else if constexpr (category == type_category::enumeration) {
             read_enum(reader, out);
         } else if constexpr (category == type_category::sequence) {
-            read_sequence(reader, out, context);
+            read_sequence<T, plain_items>(reader, out, context);
         } else if constexpr (category == type_category::map) {
-            read_map(reader, out, context);
+            read_map<T, plain_items>(reader, out, context);
         } else if constexpr (category == type_category::tuple) {
             read_tuple(reader, out, context);
         } else if constexpr (category == type_category::object) {

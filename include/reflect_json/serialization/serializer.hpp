@@ -88,6 +88,35 @@ void write_member(JsonWriter& writer, const void* object, const serialization_co
         } else {
             write_value(writer, value.[:member:], context);
         }
+    } else if constexpr (item_converter_annotation(member) != std::meta::info{}) {
+        using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+        using Attribute = std::remove_cv_t<typename[:std::meta::type_of(item_converter_annotation(member)):]>;
+        constexpr type_category category = category_of<M>;
+        static_assert(category == type_category::sequence || category == type_category::map,
+                      "reflect_json: JsonItemConverter goes on a member that is a sequence or a map");
+        const auto write_item = [&](const auto& item) {
+            using E = std::remove_cvref_t<decltype(item)>;
+            const JsonConverter<E>& converter = converter_from<E, Attribute>();
+            if (converter.CanWrite()) {
+                converter.WriteJson(writer, item, serializer_of(context));
+            } else {
+                write_value(writer, item, context);
+            }
+        };
+        if constexpr (category == type_category::sequence) {
+            writer.WriteStartArray();
+            for (const auto& item : value.[:member:]) {
+                write_item(item);
+            }
+            writer.WriteEndArray();
+        } else {
+            writer.WriteStartObject();
+            for (const auto& [key, item] : value.[:member:]) {
+                writer.WritePropertyName(key_to_string(key));
+                write_item(item);
+            }
+            writer.WriteEndObject();
+        }
     } else if constexpr (std::meta::is_bit_field(member)) {
         // A bit-field can't bind to a reference.
         const auto copy = value.[:member:];
@@ -413,14 +442,14 @@ private:
         const JsonToken token = reader.TokenType();
         if (token == JsonToken::StartArray) {
             if constexpr (category == type_category::sequence) {
-                detail::read_sequence(reader, target, context);
+                detail::read_sequence<T, detail::plain_items>(reader, target, context);
             } else {
                 detail::throw_serialization_error(reader, std::string("Cannot populate JSON array onto type '") +
                                                               detail::type_name<T> + "'.");
             }
         } else if (token == JsonToken::StartObject) {
             if constexpr (category == type_category::map) {
-                detail::read_map(reader, target, context);
+                detail::read_map<T, detail::plain_items>(reader, target, context);
             } else if constexpr (category == type_category::object) {
                 detail::read_object(reader, target, context);
             } else if constexpr (category == type_category::tuple) {
