@@ -1,5 +1,6 @@
 #include <reflect_json/core/json_reader.hpp>
 
+#include "base64.hpp"
 #include "double_parsing.hpp"
 
 #include <charconv>
@@ -348,6 +349,103 @@ std::optional<double> JsonReader::read_double_string() {
     }
     SetToken(JsonToken::Float, *value, false);
     return value;
+}
+
+std::optional<std::vector<std::uint8_t>> JsonReader::ReadAsBytes() {
+    const JsonToken token = ReadContentToken();
+    switch (token) {
+    case JsonToken::None:
+    case JsonToken::Null:
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
+    case JsonToken::Bytes: return std::get<std::vector<std::uint8_t>>(value_);
+    case JsonToken::String: {
+        auto bytes = read_bytes_string();
+        SetToken(JsonToken::Bytes, bytes, false);
+        return bytes;
+    }
+    case JsonToken::StartArray: {
+        auto bytes = read_array_into_bytes();
+        SetToken(JsonToken::Bytes, bytes, false);
+        return bytes;
+    }
+    case JsonToken::StartObject: {
+        read_into_wrapped_bytes_object();
+        auto bytes = ReadAsBytes();
+        read_or_throw_unexpected_end();
+        if (token_type_ != JsonToken::EndObject) {
+            throw CreateException(std::format("Error reading bytes. Unexpected token: {}.", token_type_));
+        }
+        SetToken(JsonToken::Bytes, bytes ? TokenValue(*bytes) : TokenValue(), false);
+        return bytes;
+    }
+    default:
+        throw CreateException(std::format("Error reading bytes. Unexpected token: {}.", token));
+    }
+}
+
+std::vector<std::uint8_t> JsonReader::read_bytes_string() {
+    const std::string& text = std::get<std::string>(value_);
+    if (text.empty()) {
+        return {};
+    }
+    if (auto guid = detail::guid_bytes(text)) {
+        return *std::move(guid);
+    }
+    if (auto bytes = detail::decode_base64(text)) {
+        return *std::move(bytes);
+    }
+    throw CreateException("The input is not a valid Base-64 string as it contains a non-base 64 character, more "
+                          "than two padding characters, or an illegal character among the padding characters.");
+}
+
+std::vector<std::uint8_t> JsonReader::read_array_into_bytes() {
+    std::vector<std::uint8_t> bytes;
+    while (true) {
+        if (!Read()) {
+            SetToken(JsonToken::None);
+            throw CreateException("Unexpected end when reading bytes.");
+        }
+        switch (token_type_) {
+        case JsonToken::Integer: {
+            const auto value = integer_in_range(value_, 0, 255);
+            if (!value) {
+                throw CreateException("Value was either too large or too small for an unsigned byte.");
+            }
+            bytes.push_back(static_cast<std::uint8_t>(*value));
+            break;
+        }
+        case JsonToken::Comment: break;
+        case JsonToken::EndArray: return bytes;
+        default:
+            throw CreateException(std::format("Unexpected token when reading bytes: {}.", token_type_));
+        }
+    }
+}
+
+// Reads `"$type": "System.Byte[]...", "$value":` after the opening brace.
+void JsonReader::read_into_wrapped_bytes_object() {
+    auto value_is = [this](auto&& check) {
+        const auto* text = std::get_if<std::string>(&value_);
+        return text != nullptr && check(*text);
+    };
+    read_or_throw_unexpected_end();
+    if (value_is([](const std::string& s) { return s == "$type"; })) {
+        read_or_throw_unexpected_end();
+        if (value_is([](const std::string& s) { return s.starts_with("System.Byte[]"); })) {
+            read_or_throw_unexpected_end();
+            if (value_is([](const std::string& s) { return s == "$value"; })) {
+                return;
+            }
+        }
+    }
+    throw CreateException(std::format("Error reading bytes. Unexpected token: {}.", JsonToken::StartObject));
+}
+
+void JsonReader::read_or_throw_unexpected_end() {
+    if (!Read()) {
+        throw CreateException("Unexpected end when reading JSON.");
+    }
 }
 
 const std::type_info& JsonReader::ValueType() const noexcept {

@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace reflect_json {
 
@@ -69,6 +70,10 @@ public:
     /// valid double.`, and `true`, `false`, objects and arrays throw.
     std::optional<double> ReadAsDouble() override;
 
+    /// Reads the next value as bytes, as JsonReader::ReadAsBytes() does. A
+    /// number, `true` or `false` throws as an unexpected character.
+    std::optional<std::vector<std::uint8_t>> ReadAsBytes() override;
+
     /// Always true: the reader knows where it is in the text.
     [[nodiscard]] bool HasLineInfo() const noexcept override { return true; }
 
@@ -81,7 +86,7 @@ public:
 private:
     /// What the current read is for. Typed reads change how some values are
     /// parsed and where unexpected characters are reported.
-    enum class read_type { read, as_string, as_boolean, as_int32, as_int64, as_double };
+    enum class read_type { read, as_string, as_boolean, as_int32, as_int64, as_double, as_bytes };
 
     [[nodiscard]] bool reading_integer() const noexcept {
         return read_type_ == read_type::as_int32 || read_type_ == read_type::as_int64;

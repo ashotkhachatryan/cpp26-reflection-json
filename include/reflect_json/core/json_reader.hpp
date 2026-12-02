@@ -117,6 +117,18 @@ public:
     /// JsonReaderException.
     virtual std::optional<double> ReadAsDouble();
 
+    /// Reads the next value as bytes.
+    ///
+    /// Comments are skipped. A string is decoded as base64 (whitespace is
+    /// ignored), or as a GUID if it has the form
+    /// `00000000-0000-0000-0000-000000000000`; an empty string gives no
+    /// bytes. An array of integers from 0 to 255 gives those bytes. An object
+    /// `{"$type": "System.Byte[]...", "$value": ...}` gives the bytes of its
+    /// `$value`. The current token becomes Bytes. Null, the end of an array
+    /// or object and the end of the input give no value. Any other value
+    /// throws JsonReaderException.
+    virtual std::optional<std::vector<std::uint8_t>> ReadAsBytes();
+
     /// The type of the current token.
     [[nodiscard]] JsonToken TokenType() const noexcept { return token_type_; }
 
@@ -198,6 +210,10 @@ private:
     std::optional<std::int64_t> read_as_integer(std::int64_t min, std::int64_t max);
     std::optional<std::int64_t> read_integer_string(std::int64_t min, std::int64_t max);
     std::optional<double> read_double_string();
+    std::vector<std::uint8_t> read_bytes_string();
+    std::vector<std::uint8_t> read_array_into_bytes();
+    void read_into_wrapped_bytes_object();
+    void read_or_throw_unexpected_end();
     void push(detail::container_type type);
     detail::container_type pop();
     void validate_end(JsonToken endToken);

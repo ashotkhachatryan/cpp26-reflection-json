@@ -162,6 +162,9 @@ utf8_sequence check_utf8(std::string_view text, std::size_t pos) noexcept {
 } // namespace
 
 bool JsonTextReader::Read() {
+    // A typed read changes how the next token is parsed; the reads after it,
+    // such as the items of an array read as bytes, are plain.
+    const read_type_scope scope{read_type_};
     while (true) {
         switch (CurrentState()) {
         case State::Start:
@@ -234,10 +237,15 @@ bool JsonTextReader::parse_value() {
         case '6':
         case '7':
         case '8':
-        case '9': parse_number(); return true;
+        case '9':
+            if (read_type_ == read_type::as_bytes) {
+                throw_unexpected_character_in_typed_read();
+            }
+            parse_number();
+            return true;
         case 't':
         case 'f':
-            if (reading_integer() || read_type_ == read_type::as_double) {
+            if (reading_integer() || read_type_ == read_type::as_double || read_type_ == read_type::as_bytes) {
                 throw_unexpected_character_in_typed_read();
             }
             if (c == 't') {
@@ -252,19 +260,24 @@ bool JsonTextReader::parse_value() {
                 throw_unexpected_end();
             }
             if (text_[pos_ + 1] != 'u') {
+                if (read_type_ != read_type::read) {
+                    // A typed read reports the character after the 'n'.
+                    pos_ += 2;
+                    throw_unexpected_character(pos_ - 1);
+                }
                 throw_unexpected_character(pos_);
             }
             parse_literal("null", JsonToken::Null, {}, "Error parsing null value.");
             return true;
         case '{':
-            if (read_type_ != read_type::read) {
+            if (read_type_ != read_type::read && read_type_ != read_type::as_bytes) {
                 throw_unexpected_character_in_typed_read();
             }
             ++pos_;
             SetToken(JsonToken::StartObject);
             return true;
         case '[':
-            if (read_type_ != read_type::read) {
+            if (read_type_ != read_type::read && read_type_ != read_type::as_bytes) {
                 throw_unexpected_character_in_typed_read();
             }
             ++pos_;
@@ -661,6 +674,12 @@ std::optional<double> JsonTextReader::ReadAsDouble() {
     read_type_ = read_type::as_double;
     const read_type_scope scope{read_type_};
     return JsonReader::ReadAsDouble();
+}
+
+std::optional<std::vector<std::uint8_t>> JsonTextReader::ReadAsBytes() {
+    read_type_ = read_type::as_bytes;
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsBytes();
 }
 
 bool JsonTextReader::is_separator(char c) const noexcept {

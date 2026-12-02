@@ -538,3 +538,20 @@ TEST_CASE("the generic ReadAsDouble rejects other tokens", "[json_reader][read_a
     CHECK_THROWS_WITH(reader.ReadAsDouble(), "Error reading double. Unexpected token: Boolean. Path ''.");
     CHECK_THROWS_WITH(reader.ReadAsDouble(), "Could not convert string to double: x. Path ''.");
 }
+
+TEST_CASE("the generic ReadAsBytes", "[json_reader][read_as]") {
+    ReplayReader reader({{T::Bytes, std::vector<std::uint8_t>{1, 2}},
+                         {T::StartArray},
+                         {T::Comment, std::string("skipped")},
+                         {T::Integer, std::int64_t{7}},
+                         {T::EndArray},
+                         {T::Integer, std::int64_t{1}}});
+    CHECK(reader.ReadAsBytes() == std::vector<std::uint8_t>{1, 2});
+    CHECK(reader.ReadAsBytes() == std::vector<std::uint8_t>{7});
+    CHECK_THROWS_WITH(reader.ReadAsBytes(), "Error reading bytes. Unexpected token: Integer. Path ''.");
+}
+
+TEST_CASE("the generic ReadAsBytes reports an array cut short", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartArray}, {T::Integer, std::int64_t{7}}});
+    CHECK_THROWS_WITH(reader.ReadAsBytes(), "Unexpected end when reading bytes. Path '[0]'.");
+}
