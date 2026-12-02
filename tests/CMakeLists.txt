@@ -10,6 +10,7 @@ add_executable(reflect_json_tests
   core/json_text_reader_lines_test.cpp
   core/json_text_reader_numbers_test.cpp
   core/json_text_reader_read_as_test.cpp
+  core/json_text_reader_stream_test.cpp
   core/json_text_reader_strings_test.cpp
   core/json_text_reader_utf8_test.cpp
   core/json_token_test.cpp)

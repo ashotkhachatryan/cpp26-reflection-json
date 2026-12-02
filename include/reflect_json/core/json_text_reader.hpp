@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,6 +37,11 @@ class JsonTextReader : public JsonReader {
 public:
     /// Creates a reader over `json`. The text is not copied.
     explicit JsonTextReader(std::string_view json) noexcept : text_(json) {}
+
+    /// Creates a reader over the text of `stream`, which must be UTF-8. A
+    /// UTF-8 byte order mark at the start is skipped. The reader keeps its
+    /// own copy of the text, so the stream may be destroyed afterwards.
+    explicit JsonTextReader(std::istream& stream);
 
     /// Reads the next token. Returns false at the end of the input.
     /// Throws JsonReaderException for invalid JSON.
@@ -127,6 +134,7 @@ private:
     [[noreturn]] void throw_unexpected_character_in_typed_read();
     [[noreturn]] void throw_unexpected_end() const;
 
+    std::shared_ptr<const std::string> owned_text_; // set when reading a stream
     std::string_view text_;
     std::size_t pos_ = 0;
     std::size_t line_start_ = 0;

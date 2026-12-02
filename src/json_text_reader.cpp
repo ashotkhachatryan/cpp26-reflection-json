@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <limits>
 #include <format>
+#include <istream>
+#include <iterator>
 
 namespace reflect_json {
 
@@ -160,6 +162,17 @@ utf8_sequence check_utf8(std::string_view text, std::size_t pos) noexcept {
 }
 
 } // namespace
+
+JsonTextReader::JsonTextReader(std::istream& stream)
+    : owned_text_(std::make_shared<const std::string>(std::istreambuf_iterator<char>(stream),
+                                                      std::istreambuf_iterator<char>())) {
+    std::string_view text = *owned_text_;
+    constexpr std::string_view byte_order_mark = "\xEF\xBB\xBF";
+    if (text.starts_with(byte_order_mark)) {
+        text.remove_prefix(byte_order_mark.size());
+    }
+    text_ = text;
+}
 
 bool JsonTextReader::Read() {
     // A typed read changes how the next token is parsed; the reads after it,
