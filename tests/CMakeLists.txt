@@ -11,11 +11,14 @@ add_executable(reflect_json_tests
   core/json_text_reader_numbers_test.cpp
   core/json_text_reader_read_as_test.cpp
   core/json_text_reader_stream_test.cpp
+  core/json_test_suite_test.cpp
   core/json_text_reader_strings_test.cpp
   core/json_text_reader_utf8_test.cpp
   core/json_token_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE
   reflect_json::core reflect_json_warnings Catch2::Catch2WithMain)
+target_compile_definitions(reflect_json_tests PRIVATE
+  REFLECT_JSON_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 
 include(Catch)
 catch_discover_tests(reflect_json_tests)
