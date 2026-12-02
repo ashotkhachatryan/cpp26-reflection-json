@@ -1,4 +1,5 @@
 // M1.4: reading numbers.
+#include <reflect_json/core/big_integer.hpp>
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_text_reader.hpp>
 
@@ -115,11 +116,29 @@ TEST_CASE("strict mode rejects leading zeros, hex, octal and a leading plus",
           "Unexpected character encountered while parsing value: +. Path '', line 1, position 1.");
 }
 
-TEST_CASE("integers outside 64 bits are not read yet", "[json_text_reader][numbers]") {
-    CHECK(error_of("18446744073709551616") ==
-          "JSON integer 18446744073709551616 is too large or small for an Int64. Path '', line 1, position 20.");
-    CHECK(error_of("-9223372036854775809") ==
-          "JSON integer -9223372036854775809 is too large or small for an Int64. Path '', line 1, position 20.");
+TEST_CASE("integers outside 64 bits are read as BigInteger", "[json_text_reader][numbers]") {
+    const auto big = read_single("18446744073709551616", JsonToken::Integer);
+    CHECK(std::get<BigInteger>(big).ToString() == "18446744073709551616");
+    CHECK(std::get<BigInteger>(read_single("-9223372036854775809", JsonToken::Integer)).ToString() ==
+          "-9223372036854775809");
+
+    JsonTextReader reader("[123456789012345678901234567890]");
+    REQUIRE(reader.Read());
+    REQUIRE(reader.Read());
+    CHECK(reader.ValueType() == typeid(BigInteger));
+}
+
+TEST_CASE("an integer longer than 380 characters is too large to parse", "[json_text_reader][numbers]") {
+    const std::string longest(380, '9');
+    CHECK(std::get<BigInteger>(read_single(longest, JsonToken::Integer)).ToString() == longest);
+    const std::string negative = "-" + std::string(379, '9');
+    CHECK(std::get<BigInteger>(read_single(negative, JsonToken::Integer)).ToString() == negative);
+
+    const std::string too_long(381, '9');
+    CHECK(error_of(too_long) == "JSON integer " + too_long + " is too large to parse. Path '', line 1, position 381.");
+    const std::string negative_too_long = "-" + std::string(380, '9');
+    CHECK(error_of(negative_too_long) ==
+          "JSON integer " + negative_too_long + " is too large to parse. Path '', line 1, position 381.");
 }
 
 TEST_CASE("after a bad number the reader can go on", "[json_text_reader][numbers]") {

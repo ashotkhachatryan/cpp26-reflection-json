@@ -64,6 +64,9 @@ bool is_number_character(char c) noexcept {
     }
 }
 
+// The longest integer text, sign included, that is read as a BigInteger.
+constexpr std::size_t max_integer_length = 380;
+
 bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
 
 // Skips the digits at the front of `text` and returns how many there were.
@@ -433,7 +436,10 @@ void JsonTextReader::parse_number() {
         SetToken(JsonToken::Integer, unsigned_value);
         return;
     }
-    throw_invalid_number(std::format("JSON integer {} is too large or small for an Int64.", number));
+    if (number.size() > max_integer_length) {
+        throw_invalid_number(std::format("JSON integer {} is too large to parse.", number));
+    }
+    SetToken(JsonToken::Integer, BigInteger::Parse(number));
 }
 
 void JsonTextReader::throw_invalid_number(std::string_view message) {

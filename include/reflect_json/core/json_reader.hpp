@@ -1,6 +1,7 @@
 // The abstract base class of every JSON reader.
 #pragma once
 
+#include <reflect_json/core/big_integer.hpp>
 #include <reflect_json/core/detail/json_position.hpp>
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_token.hpp>
@@ -19,14 +20,15 @@ namespace reflect_json {
 ///
 /// - no value (`std::monostate`): structural tokens, `Null`, `Undefined`;
 /// - `bool`: `Boolean`;
-/// - `std::int64_t`, or `std::uint64_t` above `INT64_MAX`: `Integer`;
+/// - `std::int64_t`, `std::uint64_t` above `INT64_MAX`, or BigInteger
+///   outside 64 bits: `Integer`;
 /// - `double`: `Float`;
 /// - `std::string` (UTF-8): `String`, `PropertyName`, `Comment`, `Raw`, and the
 ///   name of a `StartConstructor`;
 /// - `std::vector<std::uint8_t>`: `Bytes`.
 ///
-/// Dates, exact decimals and big integers are added by later steps.
-using TokenValue = std::variant<std::monostate, bool, std::int64_t, std::uint64_t, double,
+/// Dates and exact decimals are added by later steps.
+using TokenValue = std::variant<std::monostate, bool, std::int64_t, std::uint64_t, BigInteger, double,
                                 std::string, std::vector<std::uint8_t>>;
 
 /// Reads JSON one token at a time, forward only.
