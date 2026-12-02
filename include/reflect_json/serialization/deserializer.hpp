@@ -299,6 +299,34 @@ void read_member(JsonReader& reader, void* object, const runtime_property& prope
     }
 }
 
+/// What the JSON had for a property of an object being read.
+enum class presence : unsigned char { none, null, value };
+
+/// Checks a property once its object has been read: a required property
+/// must be there, and with a value if it requires one. A missing property
+/// whose DefaultValueHandling includes Populate gets its default.
+template <typename T>
+void end_property(const JsonReader& reader, T& out, const runtime_property& property, presence found,
+                  const serialization_context& context) {
+    const Required required = property.required.value_or(Required::Default);
+    if (found == presence::none) {
+        if (required == Required::AllowNull || required == Required::Always) {
+            throw_serialization_error(reader, "Required property '" + property.property_name + "' not found in JSON.");
+        }
+        if (has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate)) {
+            property.set_default(&out);
+        }
+    } else if (found == presence::null) {
+        if (required == Required::Always) {
+            throw_serialization_error(reader, "Required property '" + property.property_name +
+                                                  "' expects a value but got null.");
+        }
+        if (required == Required::DisallowNull) {
+            throw_serialization_error(reader, "Property '" + property.property_name + "' expects a non-null value.");
+        }
+    }
+}
+
 template <typename T>
 void read_object(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartObject) {
@@ -313,28 +341,31 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
     }
     const runtime_object_contract& contract = runtime_contract_of<T>();
     const auto& properties = contract.properties();
-    // Which properties the JSON has, kept only when some property sets
-    // missing members to their default.
+    // What the JSON has for each property, kept only when some property is
+    // required or sets missing members to their default.
     const bool track_presence = std::ranges::any_of(properties, [&](const runtime_property& property) {
-        return has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate);
+        return (property.required.has_value && property.required.value != Required::Default) ||
+               has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate);
     });
-    std::vector<bool> present(track_presence ? properties.size() : 0);
+    std::vector<presence> presences(track_presence ? properties.size() : 0, presence::none);
     while (read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
-            for (std::size_t i = 0; i < present.size(); ++i) {
-                if (!present[i] &&
-                    has_flag(properties[i].resolved_default_value_handling(context), DefaultValueHandling::Populate)) {
-                    properties[i].set_default(&out);
-                }
+            for (std::size_t i = 0; i < presences.size(); ++i) {
+                end_property(reader, out, properties[i], presences[i], context);
             }
             return;
         }
         const auto& name = std::get<std::string>(reader.Value());
         if (const runtime_property* property = contract.find(name)) {
-            if (track_presence) {
-                present[static_cast<std::size_t>(property - properties.data())] = true;
-            }
             property->read(reader, &out, *property, context);
+            if (track_presence) {
+                const JsonToken token = reader.TokenType();
+                presences[static_cast<std::size_t>(property - properties.data())] =
+                    token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
+            }
+        } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
+            throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
+                                                  type_name<T> + "'");
         } else {
             // Properties without a member are skipped.
             reader.Skip();

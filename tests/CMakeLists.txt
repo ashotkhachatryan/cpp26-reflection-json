@@ -27,6 +27,7 @@ add_executable(reflect_json_tests
   serialization/deserialize_test.cpp
   serialization/null_value_handling_test.cpp
   serialization/populate_test.cpp
+  serialization/required_test.cpp
   serialization/runtime_contract_test.cpp
   serialization/serialization_errors_test.cpp
   serialization/settings_test.cpp

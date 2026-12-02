@@ -37,6 +37,10 @@ struct JsonSerializerSettings {
     /// Unset means DefaultValueHandling::Include. A member's JsonProperty
     /// setting wins.
     std::optional<reflect_json::DefaultValueHandling> DefaultValueHandling = {};
+
+    /// What happens to a JSON property that matches no member. Unset means
+    /// MissingMemberHandling::Ignore. A class's JsonObject setting wins.
+    std::optional<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
 };
 
 namespace detail {
@@ -46,6 +50,7 @@ namespace detail {
 struct serialization_context {
     reflect_json::NullValueHandling null_value_handling = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling = reflect_json::DefaultValueHandling::Include;
+    reflect_json::MissingMemberHandling missing_member_handling = reflect_json::MissingMemberHandling::Ignore;
 };
 
 /// Whether `value` includes `flag` (Ignore or Populate).

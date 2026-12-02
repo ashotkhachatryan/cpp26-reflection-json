@@ -188,6 +188,11 @@ public:
     /// The path of the token being written, such as `a.b[2]`.
     [[nodiscard]] std::string Path() const;
 
+    /// The path of the container being written, without the property or
+    /// index inside it: `a.b` while writing `a.b[2]`. Empty outside any
+    /// container and inside the outermost one.
+    [[nodiscard]] std::string ContainerPath() const;
+
     /// How the output is laid out. The default is Formatting::None.
     [[nodiscard]] reflect_json::Formatting Formatting() const noexcept { return formatting_; }
     void Formatting(reflect_json::Formatting value) noexcept { formatting_ = value; }

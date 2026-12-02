@@ -37,8 +37,8 @@ struct runtime_property {
     /// members, whose properties are skipped when read).
     bool writable = true;
     /// The settings from the member's annotations; JsonRequired counts as
-    /// Required::Always, and a class's JsonObject Item settings fill in
-    /// those its members leave unset.
+    /// Required::Always, and a class's JsonObject Item settings (ItemRequired,
+    /// ItemNullValueHandling) fill in those its members leave unset.
     setting<Required> required;
     setting<int> order;
     setting<NullValueHandling> null_value_handling;
@@ -85,6 +85,15 @@ public:
     }
 
     [[nodiscard]] const std::vector<runtime_property>& properties() const noexcept { return properties_; }
+
+    /// The class's MissingMemberHandling, if its JsonObject sets one.
+    setting<MissingMemberHandling> missing_member_handling;
+
+    /// What happens to a JSON property that matches no member: the class's
+    /// setting, else the call's.
+    [[nodiscard]] MissingMemberHandling resolved_missing_member_handling(const serialization_context& context) const noexcept {
+        return missing_member_handling.value_or(context.missing_member_handling);
+    }
 
     /// The property for a JSON name: an exact match first, then one that
     /// differs only in ASCII case (the first in write order). Null if none.
@@ -232,6 +241,10 @@ runtime_object_contract make_runtime_contract() {
     constexpr setting<NullValueHandling> item_null_value_handling = [] consteval {
         return json_object_of(^^T).ItemNullValueHandling;
     }();
+    constexpr setting<Required> item_required = [] consteval { return json_object_of(^^T).ItemRequired; }();
+    constexpr setting<MissingMemberHandling> missing_member_handling = [] consteval {
+        return json_object_of(^^T).MissingMemberHandling;
+    }();
     template for (constexpr std::size_t index : member_indices<T>) {
         constexpr std::meta::info member = object_contract<T>::members[index];
         constexpr const char* name = std::define_static_string(property_name_of(member));
@@ -241,7 +254,7 @@ runtime_object_contract make_runtime_contract() {
         property.property_name = name;
         property.underlying_name = underlying;
         property.writable = is_writable_member(member);
-        property.required = annotation.Required;
+        property.required = annotation.Required.has_value ? annotation.Required : item_required;
         if constexpr (is_marked_required(member)) {
             property.required = Required::Always;
         }
@@ -257,7 +270,9 @@ runtime_object_contract make_runtime_contract() {
         property.set_default = &set_member_default<T, index>;
         properties.push_back(std::move(property));
     }
-    return runtime_object_contract(std::move(properties));
+    runtime_object_contract contract(std::move(properties));
+    contract.missing_member_handling = missing_member_handling;
+    return contract;
 }
 
 /// T's runtime contract, built on first use and shared after that.

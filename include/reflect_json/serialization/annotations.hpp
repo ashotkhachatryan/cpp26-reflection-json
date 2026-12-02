@@ -55,6 +55,9 @@ struct JsonObject {
     detail::setting<reflect_json::Required> ItemRequired = {};
     /// The NullValueHandling for every member without its own.
     detail::setting<reflect_json::NullValueHandling> ItemNullValueHandling = {};
+    /// What happens to a JSON property that matches no member, in place
+    /// of the call's setting.
+    detail::setting<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
 };
 
 namespace detail {

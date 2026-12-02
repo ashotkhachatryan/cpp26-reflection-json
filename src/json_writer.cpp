@@ -223,6 +223,13 @@ std::string JsonWriter::Path() const {
     return detail::build_path(stack_, inside_container ? &current_position_ : nullptr);
 }
 
+std::string JsonWriter::ContainerPath() const {
+    if (current_position_.type == container_type::none) {
+        return {};
+    }
+    return detail::build_path(stack_, nullptr);
+}
+
 int JsonWriter::Top() const noexcept {
     const int depth = static_cast<int>(stack_.size());
     return current_position_.type != container_type::none ? depth + 1 : depth;

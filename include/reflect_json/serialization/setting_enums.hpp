@@ -33,6 +33,12 @@ enum class ObjectCreationHandling {
     Replace = 2, ///< Always create new values.
 };
 
+/// What happens to a JSON property that matches no member.
+enum class MissingMemberHandling {
+    Ignore = 0, ///< Skip it.
+    Error = 1,  ///< Throw JsonSerializationException.
+};
+
 /// Which members a class serializes.
 enum class MemberSerialization {
     OptOut = 0, ///< Public members, except those marked JsonIgnore.

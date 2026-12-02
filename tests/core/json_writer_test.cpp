@@ -578,3 +578,20 @@ TEST_CASE("optional floating-point values", "[json_writer][write_value]") {
     CHECK(writer.log == std::vector<std::string>{"[", "double 2.5", ",", "null", ",", "float 1.5", ",", "null",
                                                  "EndArray"});
 }
+
+TEST_CASE("ContainerPath names the container being written", "[json_writer]") {
+    RecordingWriter writer;
+    CHECK(writer.ContainerPath() == "");
+    writer.WriteStartObject();
+    CHECK(writer.ContainerPath() == "");
+    writer.WritePropertyName("a");
+    CHECK(writer.Path() == "a");
+    CHECK(writer.ContainerPath() == "");
+    writer.WriteStartObject();
+    writer.WritePropertyName("b");
+    writer.WriteStartArray();
+    writer.WriteValue(1);
+    writer.WriteValue(2);
+    CHECK(writer.Path() == "a.b[1]");
+    CHECK(writer.ContainerPath() == "a.b");
+}

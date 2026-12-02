@@ -99,6 +99,19 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
             property.equals_default(&value)) {
             continue;
         }
+        if (property.required.has_value && property.is_null(&value)) {
+            if (property.required.value == Required::Always) {
+                throw JsonSerializationException::Create("Cannot write a null value for property '" +
+                                                             property.property_name + "'. Property requires a value.",
+                                                         writer.ContainerPath(), std::nullopt);
+            }
+            if (property.required.value == Required::DisallowNull) {
+                throw JsonSerializationException::Create("Cannot write a null value for property '" +
+                                                             property.property_name +
+                                                             "'. Property requires a non-null value.",
+                                                         writer.ContainerPath(), std::nullopt);
+            }
+        }
         writer.WritePropertyName(property.property_name);
         property.write(writer, &value, context);
     }
@@ -227,6 +240,13 @@ public:
     }
     void DefaultValueHandling(reflect_json::DefaultValueHandling value) noexcept { default_value_handling_ = value; }
 
+    /// What happens to a JSON property that matches no member. The default
+    /// is MissingMemberHandling::Ignore; a class's JsonObject setting wins.
+    [[nodiscard]] reflect_json::MissingMemberHandling MissingMemberHandling() const noexcept {
+        return missing_member_handling_;
+    }
+    void MissingMemberHandling(reflect_json::MissingMemberHandling value) noexcept { missing_member_handling_ = value; }
+
     /// Whether Deserialize throws if anything but comments follows the
     /// value. The default is false.
     [[nodiscard]] bool CheckAdditionalContent() const noexcept { return check_additional_content_.value_or(false); }
@@ -319,11 +339,16 @@ private:
         if (settings.DefaultValueHandling) {
             default_value_handling_ = *settings.DefaultValueHandling;
         }
+        if (settings.MissingMemberHandling) {
+            missing_member_handling_ = *settings.MissingMemberHandling;
+        }
     }
 
     /// The settings as the read and write functions see them.
     [[nodiscard]] detail::serialization_context context() const noexcept {
-        return {.null_value_handling = null_value_handling_, .default_value_handling = default_value_handling_};
+        return {.null_value_handling = null_value_handling_,
+                .default_value_handling = default_value_handling_,
+                .missing_member_handling = missing_member_handling_};
     }
 
     template <typename T>
@@ -381,6 +406,7 @@ private:
     std::optional<bool> check_additional_content_;
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;
+    reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
 };
 
 } // namespace reflect_json
