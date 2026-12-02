@@ -414,3 +414,46 @@ TEST_CASE("the generic ReadAsString rejects other tokens", "[json_reader][read_a
     CHECK_THROWS_WITH(reader.ReadAsString(), "Error reading string. Unexpected token: StartObject. Path ''.");
     CHECK_THROWS_WITH(reader.ReadAsString(), "Error reading string. Unexpected token: Bytes. Path ''.");
 }
+
+TEST_CASE("the generic ReadAsBoolean converts tokens", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartArray},
+                         {T::Comment, std::string("skipped")},
+                         {T::Boolean, true},
+                         {T::Integer, std::int64_t{0}},
+                         {T::Integer, std::uint64_t{18446744073709551615u}},
+                         {T::Integer, BigInteger::Parse("-123456789012345678901234567890")},
+                         {T::Float, 0.0},
+                         {T::Float, std::numeric_limits<double>::quiet_NaN()},
+                         {T::String, std::string("false")},
+                         {T::String, std::string("")},
+                         {T::Null},
+                         {T::EndArray}});
+    REQUIRE(reader.Read());
+    CHECK(reader.ReadAsBoolean() == true);
+    CHECK(reader.ReadAsBoolean() == false);
+    CHECK(reader.TokenType() == T::Boolean);
+    CHECK(reader.ReadAsBoolean() == true);
+    CHECK(reader.ReadAsBoolean() == true);
+    CHECK(reader.ReadAsBoolean() == false);
+    CHECK(reader.ReadAsBoolean() == true); // NaN is not zero
+    CHECK(reader.ReadAsBoolean() == false);
+    CHECK(reader.ReadAsBoolean() == std::nullopt);
+    CHECK(reader.TokenType() == T::Null);
+    CHECK(reader.ReadAsBoolean() == std::nullopt);
+    CHECK(reader.ReadAsBoolean() == std::nullopt);
+    CHECK(reader.ReadAsBoolean() == std::nullopt);
+    CHECK(reader.TokenType() == T::None);
+}
+
+TEST_CASE("the generic ReadAsBoolean rejects other tokens", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartObject}});
+    CHECK_THROWS_WITH(reader.ReadAsBoolean(), "Error reading boolean. Unexpected token: StartObject. Path ''.");
+}
+
+TEST_CASE("generic typed reads give no value at the end of an object", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartObject}, {T::EndObject}, {T::StartObject}, {T::EndObject}});
+    REQUIRE(reader.Read());
+    CHECK(reader.ReadAsString() == std::nullopt);
+    REQUIRE(reader.Read());
+    CHECK(reader.ReadAsBoolean() == std::nullopt);
+}

@@ -4,6 +4,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <stdexcept>
 
@@ -69,6 +70,46 @@ std::optional<std::string> primitive_text(const TokenValue& value) {
         value);
 }
 
+// Whether a number value is zero. NaN is not.
+bool is_zero(const TokenValue& value) {
+    return std::visit(
+        []<typename V>(const V& v) {
+            if constexpr (std::is_same_v<V, BigInteger>) {
+                return v.Sign() == 0;
+            } else if constexpr (std::is_arithmetic_v<V>) {
+                return v == 0;
+            } else {
+                return false;
+            }
+        },
+        value);
+}
+
+// `text` without leading and trailing whitespace and NUL characters.
+std::string_view trim(std::string_view text) {
+    constexpr std::string_view space = " \t\n\v\f\r";
+    constexpr std::string_view space_or_nul = std::string_view(" \t\n\v\f\r\0", 7);
+    const std::size_t first = text.find_first_not_of(space);
+    if (first == std::string_view::npos) {
+        return {};
+    }
+    const std::size_t last = text.find_last_not_of(space_or_nul);
+    return text.substr(first, last - first + 1);
+}
+
+bool equals_ignoring_case(std::string_view text, std::string_view lower) {
+    if (text.size() != lower.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i] >= 'A' && text[i] <= 'Z' ? static_cast<char>(text[i] - 'A' + 'a') : text[i];
+        if (c != lower[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 JsonToken JsonReader::ReadContentToken() {
@@ -86,7 +127,8 @@ std::optional<std::string> JsonReader::ReadAsString() {
     switch (token) {
     case JsonToken::None:
     case JsonToken::Null:
-    case JsonToken::EndArray: return std::nullopt;
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
     case JsonToken::String: return std::get<std::string>(value_);
     default: break;
     }
@@ -97,6 +139,42 @@ std::optional<std::string> JsonReader::ReadAsString() {
         }
     }
     throw CreateException(std::format("Error reading string. Unexpected token: {}.", token));
+}
+
+std::optional<bool> JsonReader::ReadAsBoolean() {
+    const JsonToken token = ReadContentToken();
+    switch (token) {
+    case JsonToken::None:
+    case JsonToken::Null:
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
+    case JsonToken::Boolean: return std::get<bool>(value_);
+    case JsonToken::String: return read_boolean_string();
+    case JsonToken::Integer:
+    case JsonToken::Float: {
+        const bool value = !is_zero(value_);
+        SetToken(JsonToken::Boolean, value, false);
+        return value;
+    }
+    default:
+        throw CreateException(std::format("Error reading boolean. Unexpected token: {}.", token));
+    }
+}
+
+std::optional<bool> JsonReader::read_boolean_string() {
+    const std::string text = std::get<std::string>(value_);
+    if (text.empty()) {
+        SetToken(JsonToken::Null, {}, false);
+        return std::nullopt;
+    }
+    const std::string_view trimmed = trim(text);
+    for (const bool candidate : {true, false}) {
+        if (equals_ignoring_case(trimmed, candidate ? "true" : "false")) {
+            SetToken(JsonToken::Boolean, candidate, false);
+            return candidate;
+        }
+    }
+    throw CreateException(std::format("Could not convert string to boolean: {}.", text));
 }
 
 const std::type_info& JsonReader::ValueType() const noexcept {

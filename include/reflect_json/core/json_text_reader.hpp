@@ -47,6 +47,10 @@ public:
     /// throws, and so does a property name: call it where a value comes next.
     std::optional<std::string> ReadAsString() override;
 
+    /// Reads the next value as a boolean, as JsonReader::ReadAsBoolean()
+    /// does. An object or array throws, and so does a property name.
+    std::optional<bool> ReadAsBoolean() override;
+
     /// Always true: the reader knows where it is in the text.
     [[nodiscard]] bool HasLineInfo() const noexcept override { return true; }
 
@@ -59,7 +63,13 @@ public:
 private:
     /// What the current read is for. Typed reads change how some values are
     /// parsed and where unexpected characters are reported.
-    enum class read_type { read, as_string };
+    enum class read_type { read, as_string, as_boolean };
+
+    /// Sets the read type for one typed read and restores it afterwards.
+    struct read_type_scope {
+        read_type& type;
+        ~read_type_scope() { type = read_type::read; }
+    };
 
     bool parse_value();
     bool parse_object();

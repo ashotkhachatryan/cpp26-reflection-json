@@ -75,9 +75,19 @@ public:
     ///
     /// Comments are skipped. A String token gives its text; Integer, Float
     /// and Boolean tokens are converted to text and the current token becomes
-    /// a String. Null, the end of an array and the end of the input give no
-    /// value. Any other token throws JsonReaderException.
+    /// a String. Null, the end of an array or object and the end of the input
+    /// give no value. Any other token throws JsonReaderException.
     virtual std::optional<std::string> ReadAsString();
+
+    /// Reads the next value as a boolean.
+    ///
+    /// Comments are skipped. A number is true when it isn't zero. A string
+    /// is parsed as `true` or `false`, ignoring case and surrounding
+    /// whitespace; an empty string gives no value and becomes a Null token,
+    /// and any other string throws. The current token becomes a Boolean.
+    /// Null, the end of an array or object and the end of the input give no
+    /// value. Any other token throws JsonReaderException.
+    virtual std::optional<bool> ReadAsBoolean();
 
     /// The type of the current token.
     [[nodiscard]] JsonToken TokenType() const noexcept { return token_type_; }
@@ -156,6 +166,7 @@ protected:
     [[nodiscard]] JsonReaderException CreateException(std::string_view message) const;
 
 private:
+    std::optional<bool> read_boolean_string();
     void push(detail::container_type type);
     detail::container_type pop();
     void validate_end(JsonToken endToken);

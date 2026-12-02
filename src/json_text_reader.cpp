@@ -593,13 +593,14 @@ void JsonTextReader::parse_literal(std::string_view literal, JsonToken token, To
         pos_ = text_.size();
         throw_unexpected_end();
     }
-    // Read as a string, true and false become text and a mismatch is
-    // reported as an unexpected character.
+    // In a typed read a bad true or false is reported as an unexpected
+    // character; read as a string, they become text.
+    const bool typed = read_type_ != read_type::read && token == JsonToken::Boolean;
     const bool as_text = read_type_ == read_type::as_string && token == JsonToken::Boolean;
     for (std::size_t i = 0; i < literal.size(); ++i) {
         if (text_[pos_ + i] != literal[i]) {
             pos_ += i;
-            if (as_text) {
+            if (typed) {
                 throw_unexpected_character(pos_);
             }
             throw CreateException(error);
@@ -607,7 +608,7 @@ void JsonTextReader::parse_literal(std::string_view literal, JsonToken token, To
     }
     pos_ += literal.size();
     if (!at_end() && !is_separator(text_[pos_])) {
-        if (as_text) {
+        if (typed) {
             throw_unexpected_character(pos_);
         }
         throw CreateException(error);
@@ -621,22 +622,14 @@ void JsonTextReader::parse_literal(std::string_view literal, JsonToken token, To
 
 std::optional<std::string> JsonTextReader::ReadAsString() {
     read_type_ = read_type::as_string;
-    struct reset {
-        read_type& type;
-        ~reset() { type = read_type::read; }
-    } const guard{read_type_};
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsString();
+}
 
-    if (!Read()) {
-        return std::nullopt;
-    }
-    switch (TokenType()) {
-    case JsonToken::String: return std::get<std::string>(Value());
-    case JsonToken::Null:
-    case JsonToken::EndArray:
-    case JsonToken::EndObject: return std::nullopt;
-    default:
-        throw CreateException(std::format("Error reading string. Unexpected token: {}.", TokenType()));
-    }
+std::optional<bool> JsonTextReader::ReadAsBoolean() {
+    read_type_ = read_type::as_boolean;
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsBoolean();
 }
 
 bool JsonTextReader::is_separator(char c) const noexcept {
