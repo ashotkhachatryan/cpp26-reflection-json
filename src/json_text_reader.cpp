@@ -1,5 +1,7 @@
 #include <reflect_json/core/json_text_reader.hpp>
 
+#include <charconv>
+#include <cstdint>
 #include <format>
 
 namespace reflect_json {
@@ -44,6 +46,36 @@ int hex_digit(char c) noexcept {
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
+}
+
+// Characters that may appear in a number's text. The scan takes all of them
+// and the grammar is checked afterwards.
+bool is_number_character(char c) noexcept {
+    switch (c) {
+    case '-':
+    case '+':
+    case '.':
+    case 'x':
+    case 'X': return true;
+    default:
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+}
+
+// The strict JSON integer grammar: -?(0|[1-9][0-9]*).
+bool is_json_integer(std::string_view text) noexcept {
+    if (text.starts_with('-')) {
+        text.remove_prefix(1);
+    }
+    if (text.empty() || (text.size() > 1 && text.front() == '0')) {
+        return false;
+    }
+    for (const char c : text) {
+        if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return true;
 }
 
 struct utf8_sequence {
@@ -153,6 +185,18 @@ bool JsonTextReader::parse_value() {
         const char c = text_[pos_];
         switch (c) {
         case '"': parse_string(); return true;
+        case '-':
+        case '.':
+        case '0':
+        case '1':
+        case '2':
+        case '3':
+        case '4':
+        case '5':
+        case '6':
+        case '7':
+        case '8':
+        case '9': parse_number(); return true;
         case 't': parse_literal("true", JsonToken::Boolean, true, "Error parsing boolean value."); return true;
         case 'f': parse_literal("false", JsonToken::Boolean, false, "Error parsing boolean value."); return true;
         case 'n':
@@ -281,6 +325,43 @@ void JsonTextReader::parse_string() {
     std::string value = read_string('"');
     SetToken(JsonToken::String, std::move(value));
     QuoteChar('"');
+}
+
+void JsonTextReader::parse_number() {
+    const std::size_t start = pos_;
+    while (!at_end() && is_number_character(text_[pos_])) {
+        ++pos_;
+    }
+    if (!at_end() && !is_separator(text_[pos_])) {
+        throw CreateException(std::format("Unexpected character encountered while parsing number: {}.",
+                                          character_at(pos_)));
+    }
+
+    const std::string_view number = text_.substr(start, pos_ - start);
+    if (!is_json_integer(number)) {
+        throw_invalid_number(std::format("Input string '{}' is not a valid number.", number));
+    }
+
+    const char* const first = number.data();
+    const char* const last = first + number.size();
+    std::int64_t signed_value = 0;
+    if (std::from_chars(first, last, signed_value).ec == std::errc{}) {
+        SetToken(JsonToken::Integer, signed_value);
+        return;
+    }
+    std::uint64_t unsigned_value = 0;
+    if (number.front() != '-' && std::from_chars(first, last, unsigned_value).ec == std::errc{}) {
+        SetToken(JsonToken::Integer, unsigned_value);
+        return;
+    }
+    throw_invalid_number(std::format("JSON integer {} is too large or small for an Int64.", number));
+}
+
+void JsonTextReader::throw_invalid_number(std::string_view message) {
+    // The number is consumed and the token becomes Undefined, so reading can
+    // go on after the error.
+    SetToken(JsonToken::Undefined);
+    throw CreateException(message);
 }
 
 std::string JsonTextReader::read_string(char quote) {

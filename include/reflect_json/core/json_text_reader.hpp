@@ -47,6 +47,8 @@ private:
     bool parse_property();
     bool parse_post_value();
     void parse_string();
+    void parse_number();
+    [[noreturn]] void throw_invalid_number(std::string_view message);
     std::string read_string(char quote);
     void read_escape(std::string& out);
     char32_t read_hex4();
