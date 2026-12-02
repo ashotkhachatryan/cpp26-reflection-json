@@ -14,9 +14,12 @@ namespace reflect_json {
 /// The text must stay alive while the reader uses it. Strings must be UTF-8.
 ///
 /// The reader is strict for now: it accepts RFC 8259 JSON only. Newtonsoft's
-/// lenient extensions (comments, single quotes, trailing commas and others)
-/// come with M7. Where Newtonsoft's reader returns false at an unexpected end
-/// of input, this one throws.
+/// lenient extensions (comments, single quotes, trailing commas, the `\'`
+/// escape and others) come with M7. Where Newtonsoft's reader returns false
+/// at an unexpected end of input, this one throws.
+///
+/// Escape sequences are decoded to UTF-8. A `\u` escape for half of a
+/// surrogate pair that has no other half becomes U+FFFD (D15).
 ///
 /// LineNumber() and LinePosition() count like .NET: positions are in UTF-16
 /// code units, so a character outside the Basic Multilingual Plane counts 2.
@@ -45,6 +48,8 @@ private:
     bool parse_post_value();
     void parse_string();
     std::string read_string(char quote);
+    void read_escape(std::string& out);
+    char32_t read_hex4();
     void parse_literal(std::string_view literal, JsonToken token, TokenValue value,
                        std::string_view error);
     [[nodiscard]] bool is_separator(char c) const noexcept;

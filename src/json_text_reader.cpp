@@ -15,6 +15,37 @@ std::string_view stopped_state_name(JsonReader::State state) noexcept {
     }
 }
 
+constexpr char32_t replacement_character = 0xFFFD;
+
+bool is_high_surrogate(char32_t c) noexcept { return c >= 0xD800 && c <= 0xDBFF; }
+bool is_low_surrogate(char32_t c) noexcept { return c >= 0xDC00 && c <= 0xDFFF; }
+
+// Appends a code point (never a surrogate) as UTF-8.
+void append_utf8(std::string& out, char32_t c) {
+    if (c < 0x80) {
+        out += static_cast<char>(c);
+    } else if (c < 0x800) {
+        out += static_cast<char>(0xC0 | (c >> 6));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+        out += static_cast<char>(0xE0 | (c >> 12));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (c >> 18));
+        out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+int hex_digit(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 // The length of the UTF-8 sequence that starts with `lead`, or 1 if invalid.
 std::size_t utf8_length(unsigned char lead) noexcept {
     if (lead >= 0xF0 && lead < 0xF8) return 4;
@@ -218,21 +249,24 @@ void JsonTextReader::parse_string() {
 }
 
 std::string JsonTextReader::read_string(char quote) {
-    const std::size_t start = pos_;
+    std::string value;
+    std::size_t run_start = pos_; // start of the text not yet copied to `value`
     while (true) {
         if (at_end()) {
             throw CreateException(std::format("Unterminated string. Expected delimiter: {}.", quote));
         }
         const char c = text_[pos_];
         if (c == quote) {
-            std::string value(text_.substr(start, pos_ - start));
+            value.append(text_.substr(run_start, pos_ - run_start));
             ++pos_;
             return value;
         }
         if (c == '\\') {
-            // Escape sequences are read from M1.3 on.
-            throw CreateException(std::format("Bad JSON escape sequence: \\{}.",
-                                              pos_ + 1 < text_.size() ? character_at(pos_ + 1) : ""));
+            value.append(text_.substr(run_start, pos_ - run_start));
+            ++pos_;
+            read_escape(value);
+            run_start = pos_;
+            continue;
         }
         if (static_cast<unsigned char>(c) < 0x20) {
             throw CreateException(std::format("Invalid control character in string: U+{:04X}.",
@@ -240,6 +274,82 @@ std::string JsonTextReader::read_string(char quote) {
         }
         ++pos_;
     }
+}
+
+void JsonTextReader::read_escape(std::string& out) {
+    // pos_ is just after the backslash.
+    if (at_end()) {
+        throw CreateException("Unterminated string. Expected delimiter: \".");
+    }
+    const char c = text_[pos_];
+    switch (c) {
+    case '"':
+    case '\\':
+    case '/': out += c; ++pos_; return;
+    case 'b': out += '\b'; ++pos_; return;
+    case 'f': out += '\f'; ++pos_; return;
+    case 'n': out += '\n'; ++pos_; return;
+    case 'r': out += '\r'; ++pos_; return;
+    case 't': out += '\t'; ++pos_; return;
+    case 'u': break;
+    default: {
+        const std::string shown = character_at(pos_);
+        pos_ += utf8_length(static_cast<unsigned char>(c));
+        throw CreateException(std::format("Bad JSON escape sequence: \\{}.", shown));
+    }
+    }
+
+    ++pos_;
+    char32_t code = read_hex4();
+    if (is_low_surrogate(code)) {
+        // A low surrogate with no high surrogate before it.
+        code = replacement_character;
+    } else if (is_high_surrogate(code)) {
+        while (true) {
+            // Newtonsoft needs at least one character after "\u" to look ahead.
+            if (pos_ + 2 < text_.size() && text_[pos_] == '\\' && text_[pos_ + 1] == 'u') {
+                pos_ += 2;
+                const char32_t next = read_hex4();
+                if (is_low_surrogate(next)) {
+                    code = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00);
+                    break;
+                }
+                // The high surrogate has no low surrogate after it.
+                append_utf8(out, replacement_character);
+                code = next;
+                if (!is_high_surrogate(next)) {
+                    break;
+                }
+            } else {
+                code = replacement_character;
+                break;
+            }
+        }
+    }
+    append_utf8(out, code);
+}
+
+char32_t JsonTextReader::read_hex4() {
+    // Like Newtonsoft, require one more character after the four digits; a
+    // string always has at least its closing quote there.
+    if (pos_ + 4 >= text_.size()) {
+        throw CreateException("Unexpected end while parsing Unicode escape sequence.");
+    }
+    char32_t code = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const int digit = hex_digit(text_[pos_ + i]);
+        if (digit < 0) {
+            std::string shown;
+            for (std::size_t j = 0, at = pos_; j < 4 && at < text_.size(); ++j) {
+                shown += character_at(at);
+                at += utf8_length(static_cast<unsigned char>(text_[at]));
+            }
+            throw CreateException(std::format("Invalid Unicode escape sequence: \\u{}.", shown));
+        }
+        code = code * 16 + static_cast<char32_t>(digit);
+    }
+    pos_ += 4;
+    return code;
 }
 
 void JsonTextReader::parse_literal(std::string_view literal, JsonToken token, TokenValue value,
