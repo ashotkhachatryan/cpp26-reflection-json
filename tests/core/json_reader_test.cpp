@@ -508,3 +508,33 @@ TEST_CASE("the generic ReadAsInt64 covers 64 bits", "[json_reader][read_as]") {
     CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::min());
     CHECK_THROWS_WITH(reader.ReadAsInt64(), "Could not convert to integer: 9223372036854775808. Path ''.");
 }
+
+TEST_CASE("the generic ReadAsDouble converts numbers and strings", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartArray},
+                         {T::Integer, std::int64_t{-5}},
+                         {T::Integer, std::uint64_t{18446744073709551615u}},
+                         {T::Integer, BigInteger::Parse("-123456789012345678901234567890")},
+                         {T::Float, 2.5},
+                         {T::String, std::string("1e-2")},
+                         {T::String, std::string("")},
+                         {T::Null},
+                         {T::EndArray}});
+    REQUIRE(reader.Read());
+    CHECK(reader.ReadAsDouble() == -5.0);
+    CHECK(reader.TokenType() == T::Float);
+    CHECK(reader.ReadAsDouble() == 18446744073709551615.0);
+    CHECK(reader.ReadAsDouble() == -123456789012345678901234567890.0);
+    CHECK(reader.ReadAsDouble() == 2.5);
+    CHECK(reader.ReadAsDouble() == 0.01);
+    CHECK(reader.ReadAsDouble() == std::nullopt);
+    CHECK(reader.TokenType() == T::Null);
+    CHECK(reader.ReadAsDouble() == std::nullopt);
+    CHECK(reader.ReadAsDouble() == std::nullopt);
+    CHECK(reader.ReadAsDouble() == std::nullopt);
+}
+
+TEST_CASE("the generic ReadAsDouble rejects other tokens", "[json_reader][read_as]") {
+    ReplayReader reader({{T::Boolean, true}, {T::String, std::string("x")}});
+    CHECK_THROWS_WITH(reader.ReadAsDouble(), "Error reading double. Unexpected token: Boolean. Path ''.");
+    CHECK_THROWS_WITH(reader.ReadAsDouble(), "Could not convert string to double: x. Path ''.");
+}

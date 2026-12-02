@@ -105,6 +105,18 @@ public:
     /// ReadAsInt32().
     virtual std::optional<std::int64_t> ReadAsInt64();
 
+    /// Reads the next value as a double.
+    ///
+    /// Comments are skipped. Any number gives its nearest double. A string is
+    /// parsed as a decimal number with optional sign, surrounding whitespace,
+    /// thousands separators (`1,112.34`) and leading or trailing decimal
+    /// point, or as `NaN`, `Infinity` or `-Infinity` in any case; an empty
+    /// string gives no value and becomes a Null token. The current token
+    /// becomes a Float. Null, the end of an array or object and the end of
+    /// the input give no value. Any other string or token throws
+    /// JsonReaderException.
+    virtual std::optional<double> ReadAsDouble();
+
     /// The type of the current token.
     [[nodiscard]] JsonToken TokenType() const noexcept { return token_type_; }
 
@@ -185,6 +197,7 @@ private:
     std::optional<bool> read_boolean_string();
     std::optional<std::int64_t> read_as_integer(std::int64_t min, std::int64_t max);
     std::optional<std::int64_t> read_integer_string(std::int64_t min, std::int64_t max);
+    std::optional<double> read_double_string();
     void push(detail::container_type type);
     detail::container_type pop();
     void validate_end(JsonToken endToken);

@@ -64,6 +64,11 @@ public:
     /// ReadAsInt32().
     std::optional<std::int64_t> ReadAsInt64() override;
 
+    /// Reads the next value as a double, as JsonReader::ReadAsDouble() does.
+    /// A number that isn't valid JSON throws `Input string '...' is not a
+    /// valid double.`, and `true`, `false`, objects and arrays throw.
+    std::optional<double> ReadAsDouble() override;
+
     /// Always true: the reader knows where it is in the text.
     [[nodiscard]] bool HasLineInfo() const noexcept override { return true; }
 
@@ -76,11 +81,14 @@ public:
 private:
     /// What the current read is for. Typed reads change how some values are
     /// parsed and where unexpected characters are reported.
-    enum class read_type { read, as_string, as_boolean, as_int32, as_int64 };
+    enum class read_type { read, as_string, as_boolean, as_int32, as_int64, as_double };
 
     [[nodiscard]] bool reading_integer() const noexcept {
         return read_type_ == read_type::as_int32 || read_type_ == read_type::as_int64;
     }
+
+    /// The name of the type being read, for "is not a valid ..." messages.
+    [[nodiscard]] std::string_view number_type_name() const noexcept;
 
     /// Sets the read type for one typed read and restores it afterwards.
     struct read_type_scope {

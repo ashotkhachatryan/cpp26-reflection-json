@@ -4,7 +4,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -329,4 +331,69 @@ TEST_CASE("ReadAsInt64 reads the full 64-bit range", "[json_text_reader][read_as
     CHECK(error_of("2.5", read_int64) == "Input string '2.5' is not a valid integer. Path '', line 1, position 3.");
     CHECK(error_of(R"("9223372036854775808")", read_int64) ==
           "Could not convert string to integer: 9223372036854775808. Path '', line 1, position 21.");
+}
+
+namespace {
+
+const auto read_double = [](JsonTextReader& reader) { return reader.ReadAsDouble(); };
+
+} // namespace
+
+TEST_CASE("ReadAsDouble reads any number as a double", "[json_text_reader][read_as]") {
+    const std::string json = "[12.34, 7, -0.5e2, 18446744073709551616, 1e400, " + std::string(300, '9') + "]";
+    JsonTextReader reader = in_array(json);
+    CHECK(reader.ReadAsDouble() == 12.34);
+    CHECK(reader.TokenType() == JsonToken::Float);
+    CHECK(reader.ValueType() == typeid(double));
+    CHECK(reader.ReadAsDouble() == 7.0);
+    CHECK(reader.TokenType() == JsonToken::Float);
+    CHECK(reader.ReadAsDouble() == -50.0);
+    CHECK(reader.ReadAsDouble() == 18446744073709551616.0);
+    CHECK(reader.ReadAsDouble() == std::numeric_limits<double>::infinity());
+    CHECK(reader.ReadAsDouble() == 1e300);
+    CHECK(reader.ReadAsDouble() == std::nullopt);
+    CHECK(reader.TokenType() == JsonToken::EndArray);
+}
+
+TEST_CASE("ReadAsDouble parses strings", "[json_text_reader][read_as]") {
+    JsonTextReader reader = in_array(
+        R"(["12.34", "1,112.34", " -3 ", "+.5", "5.", "1e3", "NaN", "Infinity", "-infinity", "1e999", "", null])");
+    CHECK(reader.ReadAsDouble() == 12.34);
+    CHECK(reader.TokenType() == JsonToken::Float);
+    CHECK(reader.ReadAsDouble() == 1112.34);
+    CHECK(reader.ReadAsDouble() == -3.0);
+    CHECK(reader.ReadAsDouble() == 0.5);
+    CHECK(reader.ReadAsDouble() == 5.0);
+    CHECK(reader.ReadAsDouble() == 1000.0);
+    const auto nan = reader.ReadAsDouble();
+    REQUIRE(nan);
+    CHECK(std::isnan(*nan));
+    CHECK(reader.ReadAsDouble() == std::numeric_limits<double>::infinity());
+    CHECK(reader.ReadAsDouble() == -std::numeric_limits<double>::infinity());
+    CHECK(reader.ReadAsDouble() == std::numeric_limits<double>::infinity());
+    CHECK(reader.ReadAsDouble() == std::nullopt);
+    CHECK(reader.TokenType() == JsonToken::Null);
+    CHECK(reader.ReadAsDouble() == std::nullopt);
+}
+
+TEST_CASE("ReadAsDouble errors", "[json_text_reader][read_as]") {
+    CHECK(error_of("pie", read_double) ==
+          "Unexpected character encountered while parsing value: p. Path '', line 1, position 1.");
+    CHECK(error_of("true", read_double) ==
+          "Unexpected character encountered while parsing value: t. Path '', line 1, position 1.");
+    CHECK(error_of("1.", read_double) == "Input string '1.' is not a valid double. Path '', line 1, position 2.");
+    for (std::string_view text : {R"("Trump")", R"("1.2.3")", R"("0x10")", R"("inf")", R"("nanx")", R"(",1")",
+                                  R"("1e")", R"(" ")"}) {
+        INFO(text);
+        CHECK_THROWS_WITH(JsonTextReader(text).ReadAsDouble(),
+                          Catch::Matchers::StartsWith("Could not convert string to double: "));
+    }
+
+}
+
+TEST_CASE("ReadAsDouble goes on after a bad string", "[json_text_reader][read_as]") {
+    JsonTextReader reader = in_array(R"(["Trump",1])");
+    CHECK_THROWS_WITH(reader.ReadAsDouble(), "Could not convert string to double: Trump. Path '[0]', line 1, position 8.");
+    CHECK(reader.TokenType() == JsonToken::String);
+    CHECK(reader.ReadAsDouble() == 1.0);
 }

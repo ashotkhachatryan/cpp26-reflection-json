@@ -1,5 +1,7 @@
 #include <reflect_json/core/json_reader.hpp>
 
+#include "double_parsing.hpp"
+
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -137,6 +139,63 @@ bool equals_ignoring_case(std::string_view text, std::string_view lower) {
     return true;
 }
 
+// Parses trimmed text as a double: an optional sign, then NaN or Infinity in
+// any case, or digits with thousands separators before an optional decimal
+// point and exponent.
+std::optional<double> parse_double(std::string_view text) {
+    const bool negative = text.starts_with('-');
+    if (negative || text.starts_with('+')) {
+        text.remove_prefix(1);
+    }
+    if (equals_ignoring_case(text, "nan")) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    if (equals_ignoring_case(text, "infinity")) {
+        return negative ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+    }
+    if (text.empty() || !(text.front() == '.' || (text.front() >= '0' && text.front() <= '9'))) {
+        return std::nullopt;
+    }
+    // Drop thousands separators: commas after a digit, before the decimal
+    // point or exponent.
+    std::string number;
+    bool in_integer_part = true;
+    for (const char c : text) {
+        if (c == '.' || c == 'e' || c == 'E') {
+            in_integer_part = false;
+        }
+        if (c == ',' && in_integer_part && !number.empty()) {
+            continue;
+        }
+        number += c;
+    }
+    double value = 0;
+    const char* const last = number.data() + number.size();
+    const auto [end, error] = std::from_chars(number.data(), last, value);
+    if (end != last || (error != std::errc{} && error != std::errc::result_out_of_range)) {
+        return std::nullopt;
+    }
+    if (error == std::errc::result_out_of_range) {
+        value = detail::out_of_range_double(number);
+    }
+    return negative ? -value : value;
+}
+
+// The nearest double to an Integer or Float token's value.
+double to_double(const TokenValue& value) {
+    return std::visit(
+        []<typename V>(const V& v) -> double {
+            if constexpr (std::is_same_v<V, BigInteger>) {
+                return detail::to_double(v.ToString());
+            } else if constexpr (std::is_arithmetic_v<V>) {
+                return static_cast<double>(v);
+            } else {
+                return 0.0; // not a number token
+            }
+        },
+        value);
+}
+
 } // namespace
 
 JsonToken JsonReader::ReadContentToken() {
@@ -255,6 +314,39 @@ std::optional<std::int64_t> JsonReader::read_integer_string(std::int64_t min, st
         throw CreateException(std::format("Could not convert string to integer: {}.", text));
     }
     SetToken(JsonToken::Integer, value, false);
+    return value;
+}
+
+std::optional<double> JsonReader::ReadAsDouble() {
+    const JsonToken token = ReadContentToken();
+    switch (token) {
+    case JsonToken::None:
+    case JsonToken::Null:
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
+    case JsonToken::String: return read_double_string();
+    case JsonToken::Integer:
+    case JsonToken::Float: {
+        const double value = to_double(value_);
+        SetToken(JsonToken::Float, value, false);
+        return value;
+    }
+    default:
+        throw CreateException(std::format("Error reading double. Unexpected token: {}.", token));
+    }
+}
+
+std::optional<double> JsonReader::read_double_string() {
+    const std::string text = std::get<std::string>(value_);
+    if (text.empty()) {
+        SetToken(JsonToken::Null, {}, false);
+        return std::nullopt;
+    }
+    const auto value = parse_double(trim(text));
+    if (!value) {
+        throw CreateException(std::format("Could not convert string to double: {}.", text));
+    }
+    SetToken(JsonToken::Float, *value, false);
     return value;
 }
 

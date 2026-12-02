@@ -1,5 +1,7 @@
 #include <reflect_json/core/json_text_reader.hpp>
 
+#include "double_parsing.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -112,43 +114,6 @@ number_kind classify_number(std::string_view text) noexcept {
         kind = number_kind::floating;
     }
     return text.empty() ? kind : number_kind::invalid;
-}
-
-// The value of a valid JSON float that is outside the range of double:
-// infinity if it is too large, zero if it is too small, with its sign.
-double out_of_range_double(std::string_view text) noexcept {
-    const bool negative = text.starts_with('-');
-    if (negative) {
-        text.remove_prefix(1);
-    }
-    const std::size_t e = text.find_first_of("eE");
-    const std::string_view mantissa = text.substr(0, e);
-
-    // The decimal exponent of the first significant digit, plus one.
-    std::int64_t magnitude = 0;
-    const std::size_t point = std::min(mantissa.find('.'), mantissa.size());
-    const std::size_t first = mantissa.find_first_of("123456789");
-    if (first != std::string_view::npos) {
-        magnitude = first < point ? static_cast<std::int64_t>(point - first)
-                                  : -static_cast<std::int64_t>(first - point - 1);
-        if (e != std::string_view::npos) {
-            std::string_view exponent = text.substr(e + 1);
-            const bool negative_exponent = exponent.starts_with('-');
-            if (exponent.starts_with('+') || negative_exponent) {
-                exponent.remove_prefix(1);
-            }
-            // Exponents beyond this bound are all the same here.
-            constexpr std::int64_t bound = 1'000'000'000;
-            std::int64_t value = bound;
-            const auto result = std::from_chars(exponent.data(), exponent.data() + exponent.size(), value);
-            if (result.ec != std::errc{} || value > bound) {
-                value = bound;
-            }
-            magnitude += negative_exponent ? -value : value;
-        }
-    }
-    const double result = magnitude > 0 ? std::numeric_limits<double>::infinity() : 0.0;
-    return negative ? -result : result;
 }
 
 struct utf8_sequence {
@@ -272,7 +237,7 @@ bool JsonTextReader::parse_value() {
         case '9': parse_number(); return true;
         case 't':
         case 'f':
-            if (reading_integer()) {
+            if (reading_integer() || read_type_ == read_type::as_double) {
                 throw_unexpected_character_in_typed_read();
             }
             if (c == 't') {
@@ -450,8 +415,11 @@ void JsonTextReader::parse_number() {
     const std::string_view number = text_.substr(start, pos_ - start);
     const number_kind kind = classify_number(number);
     if (kind == number_kind::invalid) {
-        throw_invalid_number(
-            std::format("Input string '{}' is not a valid {}.", number, reading_integer() ? "integer" : "number"));
+        throw_invalid_number(std::format("Input string '{}' is not a valid {}.", number, number_type_name()));
+    }
+    if (read_type_ == read_type::as_double) {
+        SetToken(JsonToken::Float, detail::to_double(number));
+        return;
     }
 
     if (read_type_ == read_type::as_string) {
@@ -466,11 +434,7 @@ void JsonTextReader::parse_number() {
     const char* const first = number.data();
     const char* const last = first + number.size();
     if (kind == number_kind::floating) {
-        double value = 0;
-        if (std::from_chars(first, last, value).ec != std::errc{}) {
-            value = out_of_range_double(number);
-        }
-        SetToken(JsonToken::Float, value);
+        SetToken(JsonToken::Float, detail::to_double(number));
         return;
     }
     std::int64_t signed_value = 0;
@@ -487,6 +451,13 @@ void JsonTextReader::parse_number() {
         throw_invalid_number(std::format("JSON integer {} is too large to parse.", number));
     }
     SetToken(JsonToken::Integer, BigInteger::Parse(number));
+}
+
+std::string_view JsonTextReader::number_type_name() const noexcept {
+    if (reading_integer()) {
+        return "integer";
+    }
+    return read_type_ == read_type::as_double ? "double" : "number";
 }
 
 void JsonTextReader::parse_integer(std::string_view number, bool has_fraction_or_exponent) {
@@ -684,6 +655,12 @@ std::optional<std::int64_t> JsonTextReader::ReadAsInt64() {
     read_type_ = read_type::as_int64;
     const read_type_scope scope{read_type_};
     return JsonReader::ReadAsInt64();
+}
+
+std::optional<double> JsonTextReader::ReadAsDouble() {
+    read_type_ = read_type::as_double;
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsDouble();
 }
 
 bool JsonTextReader::is_separator(char c) const noexcept {
