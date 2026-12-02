@@ -72,45 +72,48 @@ std::string key_to_string(const K& key) {
 }
 
 template <typename T>
-void write_value(JsonWriter& writer, const T& value);
+void write_value(JsonWriter& writer, const T& value, const serialization_context& context);
 
 /// Writes member I of the T at `object`.
 template <typename T, std::size_t I>
-void write_member(JsonWriter& writer, const void* object) {
+void write_member(JsonWriter& writer, const void* object, const serialization_context& context) {
     constexpr std::meta::info member = object_contract<T>::members[I];
     const T& value = *static_cast<const T*>(object);
     if constexpr (std::meta::is_bit_field(member)) {
         // A bit-field can't bind to a reference.
         const auto copy = value.[:member:];
-        write_value(writer, copy);
+        write_value(writer, copy, context);
     } else {
-        write_value(writer, value.[:member:]);
+        write_value(writer, value.[:member:], context);
     }
 }
 
 template <typename T>
-void write_object(JsonWriter& writer, const T& value) {
+void write_object(JsonWriter& writer, const T& value, const serialization_context& context) {
     writer.WriteStartObject();
     for (const runtime_property& property : runtime_contract_of<T>().properties()) {
+        if (property.resolved_null_value_handling(context) == NullValueHandling::Ignore && property.is_null(&value)) {
+            continue;
+        }
         writer.WritePropertyName(property.property_name);
-        property.write(writer, &value);
+        property.write(writer, &value, context);
     }
     writer.WriteEndObject();
 }
 
 template <typename T>
-void write_tuple(JsonWriter& writer, const T& value) {
+void write_tuple(JsonWriter& writer, const T& value, const serialization_context& context) {
     // Tuples are objects with the properties Item1, Item2 and so on.
     writer.WriteStartObject();
     [&]<std::size_t... I>(std::index_sequence<I...>) {
-        ((writer.WritePropertyName("Item" + std::to_string(I + 1)), write_value(writer, std::get<I>(value))), ...);
+        ((writer.WritePropertyName("Item" + std::to_string(I + 1)), write_value(writer, std::get<I>(value), context)), ...);
     }(std::make_index_sequence<std::tuple_size_v<T>>());
     writer.WriteEndObject();
 }
 
 /// Writes `value` as the JSON for its type category.
 template <typename T>
-void write_value(JsonWriter& writer, const T& value) {
+void write_value(JsonWriter& writer, const T& value, const serialization_context& context) {
     constexpr type_category category = category_of<T>;
     if constexpr (std::is_bounded_array_v<T> && category == type_category::string) {
         // Up to the first NUL, and never past the end of the array.
@@ -125,27 +128,27 @@ void write_value(JsonWriter& writer, const T& value) {
         writer.WriteValue(static_cast<std::underlying_type_t<T>>(value));
     } else if constexpr (category == type_category::nullable) {
         if (value) {
-            write_value(writer, *value);
+            write_value(writer, *value, context);
         } else {
             writer.WriteNull();
         }
     } else if constexpr (category == type_category::sequence) {
         writer.WriteStartArray();
         for (auto&& item : value) {
-            write_value(writer, static_cast<const std::remove_cvref_t<decltype(item)>&>(item));
+            write_value(writer, static_cast<const std::remove_cvref_t<decltype(item)>&>(item), context);
         }
         writer.WriteEndArray();
     } else if constexpr (category == type_category::map) {
         writer.WriteStartObject();
         for (const auto& [key, item] : value) {
             writer.WritePropertyName(key_to_string(key));
-            write_value(writer, item);
+            write_value(writer, item, context);
         }
         writer.WriteEndObject();
     } else if constexpr (category == type_category::tuple) {
-        write_tuple(writer, value);
+        write_tuple(writer, value, context);
     } else if constexpr (category == type_category::object) {
-        write_object(writer, value);
+        write_object(writer, value, context);
     } else {
         static_assert(always_false<T>, "reflect_json: this type can't be serialized");
     }
@@ -207,6 +210,11 @@ public:
         max_depth_ = value;
     }
 
+    /// Whether null values are written, and read into members. The default
+    /// is NullValueHandling::Include; a member's JsonProperty setting wins.
+    [[nodiscard]] reflect_json::NullValueHandling NullValueHandling() const noexcept { return null_value_handling_; }
+    void NullValueHandling(reflect_json::NullValueHandling value) noexcept { null_value_handling_ = value; }
+
     /// Whether Deserialize throws if anything but comments follows the
     /// value. The default is false.
     [[nodiscard]] bool CheckAdditionalContent() const noexcept { return check_additional_content_.value_or(false); }
@@ -242,12 +250,13 @@ public:
     /// Writes `value` to `writer`.
     template <typename T>
     void Serialize(JsonWriter& writer, const T& value) const {
+        const detail::serialization_context context = this->context();
         const reflect_json::Formatting previous = writer.Formatting();
         if (formatting_) {
             writer.Formatting(*formatting_);
         }
         try {
-            detail::write_value(writer, value);
+            detail::write_value(writer, value, context);
         } catch (...) {
             writer.Formatting(previous);
             throw;
@@ -292,10 +301,19 @@ private:
         if (settings.CheckAdditionalContent) {
             check_additional_content_ = settings.CheckAdditionalContent;
         }
+        if (settings.NullValueHandling) {
+            null_value_handling_ = *settings.NullValueHandling;
+        }
+    }
+
+    /// The settings as the read and write functions see them.
+    [[nodiscard]] detail::serialization_context context() const noexcept {
+        return {.null_value_handling = null_value_handling_};
     }
 
     template <typename T>
     [[nodiscard]] T deserialize_value(JsonReader& reader) const {
+        const detail::serialization_context context = this->context();
         T result{};
         if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader)) {
             if constexpr (category_of<T> == type_category::nullable) {
@@ -305,12 +323,13 @@ private:
                                                               detail::type_name<T> + "' is not nullable.");
             }
         }
-        detail::read_current(reader, result);
+        detail::read_current(reader, result, context);
         return result;
     }
 
     template <typename T>
-    static void populate_value(JsonReader& reader, T& target) {
+    void populate_value(JsonReader& reader, T& target) const {
+        const detail::serialization_context context = this->context();
         while (reader.TokenType() == JsonToken::None || reader.TokenType() == JsonToken::Comment) {
             if (!reader.Read()) {
                 detail::throw_serialization_error(reader, "No JSON content found.");
@@ -320,18 +339,18 @@ private:
         const JsonToken token = reader.TokenType();
         if (token == JsonToken::StartArray) {
             if constexpr (category == type_category::sequence) {
-                detail::read_sequence(reader, target);
+                detail::read_sequence(reader, target, context);
             } else {
                 detail::throw_serialization_error(reader, std::string("Cannot populate JSON array onto type '") +
                                                               detail::type_name<T> + "'.");
             }
         } else if (token == JsonToken::StartObject) {
             if constexpr (category == type_category::map) {
-                detail::read_map(reader, target);
+                detail::read_map(reader, target, context);
             } else if constexpr (category == type_category::object) {
-                detail::read_object(reader, target);
+                detail::read_object(reader, target, context);
             } else if constexpr (category == type_category::tuple) {
-                detail::read_tuple(reader, target);
+                detail::read_tuple(reader, target, context);
             } else {
                 detail::throw_serialization_error(reader, std::string("Cannot populate JSON object onto type '") +
                                                               detail::type_name<T> + "'.");
@@ -345,6 +364,7 @@ private:
     std::optional<reflect_json::Formatting> formatting_;
     detail::setting<std::optional<int>> max_depth_;
     std::optional<bool> check_additional_content_;
+    reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
 };
 
 } // namespace reflect_json

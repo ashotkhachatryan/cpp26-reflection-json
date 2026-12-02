@@ -1,0 +1,43 @@
+// The enums that settings and annotations share.
+#pragma once
+
+namespace reflect_json {
+
+/// Whether a property must be present and whether it may be null.
+enum class Required {
+    Default = 0,      ///< Neither required nor forbidden to be null.
+    AllowNull = 1,    ///< Must be present; may be null.
+    Always = 2,       ///< Must be present and not null.
+    DisallowNull = 3, ///< May be missing; must not be null when present.
+};
+
+/// What happens to null values.
+enum class NullValueHandling {
+    Include = 0, ///< Write null values, and read them into members.
+    Ignore = 1,  ///< Leave out properties whose value is null when writing,
+                 ///< and leave the member as it is when reading null.
+};
+
+/// How members equal to their default value are handled.
+enum class DefaultValueHandling {
+    Include = 0,           ///< Write and read them as usual.
+    Ignore = 1,            ///< Leave out members equal to their default when writing.
+    Populate = 2,          ///< Set missing members to their default when reading.
+    IgnoreAndPopulate = 3, ///< Both Ignore and Populate.
+};
+
+/// Whether reading reuses the value a member already holds.
+enum class ObjectCreationHandling {
+    Auto = 0,    ///< Reuse existing values, create new ones when needed.
+    Reuse = 1,   ///< Always reuse existing values.
+    Replace = 2, ///< Always create new values.
+};
+
+/// Which members a class serializes.
+enum class MemberSerialization {
+    OptOut = 0, ///< Public members, except those marked JsonIgnore.
+    OptIn = 1,  ///< Only members marked JsonProperty or JsonRequired.
+    Fields = 2, ///< Every data member, public or not.
+};
+
+} // namespace reflect_json

@@ -7,6 +7,8 @@
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/serialization/annotations.hpp>
 #include <reflect_json/serialization/contract.hpp>
+#include <reflect_json/serialization/settings.hpp>
+#include <reflect_json/serialization/type_category.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -32,17 +34,28 @@ struct runtime_property {
     /// members, whose properties are skipped when read).
     bool writable = true;
     /// The settings from the member's annotations; JsonRequired counts as
-    /// Required::Always.
+    /// Required::Always, and a class's JsonObject Item settings fill in
+    /// those its members leave unset.
     setting<Required> required;
     setting<int> order;
     setting<NullValueHandling> null_value_handling;
     setting<DefaultValueHandling> default_value_handling;
     setting<ObjectCreationHandling> object_creation_handling;
     /// Writes the member of the object at `object` (a `const T*`).
-    void (*write)(JsonWriter& writer, const void* object) = nullptr;
+    void (*write)(JsonWriter& writer, const void* object, const serialization_context& context) = nullptr;
     /// Reads the value after the property name into the member of the
-    /// object at `object` (a `T*`).
-    void (*read)(JsonReader& reader, void* object) = nullptr;
+    /// object at `object` (a `T*`), following this property's settings.
+    void (*read)(JsonReader& reader, void* object, const runtime_property& property,
+                 const serialization_context& context) = nullptr;
+    /// Whether the member of the object at `object` holds null: an empty
+    /// optional or smart pointer. Always false for other types.
+    bool (*is_null)(const void* object) = nullptr;
+
+    /// The NullValueHandling for this property: its own, else the call's.
+    [[nodiscard]] reflect_json::NullValueHandling
+    resolved_null_value_handling(const serialization_context& context) const noexcept {
+        return null_value_handling.value_or(context.null_value_handling);
+    }
 };
 
 /// The properties of a class, in the order they are written, with a
@@ -83,15 +96,31 @@ private:
 // Defined by the writer (serializer.hpp) and the reader (deserializer.hpp);
 // include serializer.hpp, which brings in both.
 template <typename T, std::size_t I>
-void write_member(JsonWriter& writer, const void* object);
+void write_member(JsonWriter& writer, const void* object, const serialization_context& context);
 template <typename T, std::size_t I>
-void read_member(JsonReader& reader, void* object);
+void read_member(JsonReader& reader, void* object, const runtime_property& property,
+                 const serialization_context& context);
+
+/// Whether member I of the T at `object` holds null.
+template <typename T, std::size_t I>
+bool member_is_null(const void* object) {
+    constexpr std::meta::info member = object_contract<T>::members[I];
+    if constexpr (category_of<std::remove_cvref_t<typename[:std::meta::type_of(member):]>> ==
+                  type_category::nullable) {
+        return !static_cast<const T*>(object)->[:member:];
+    } else {
+        return false;
+    }
+}
 
 /// Builds the runtime contract of T from its compile-time contract.
 template <typename T>
 runtime_object_contract make_runtime_contract() {
     std::vector<runtime_property> properties;
     properties.reserve(member_indices<T>.size());
+    constexpr setting<NullValueHandling> item_null_value_handling = [] consteval {
+        return json_object_of(^^T).ItemNullValueHandling;
+    }();
     template for (constexpr std::size_t index : member_indices<T>) {
         constexpr std::meta::info member = object_contract<T>::members[index];
         constexpr const char* name = std::define_static_string(property_name_of(member));
@@ -106,11 +135,13 @@ runtime_object_contract make_runtime_contract() {
             property.required = Required::Always;
         }
         property.order = annotation.Order;
-        property.null_value_handling = annotation.NullValueHandling;
+        property.null_value_handling =
+            annotation.NullValueHandling.has_value ? annotation.NullValueHandling : item_null_value_handling;
         property.default_value_handling = annotation.DefaultValueHandling;
         property.object_creation_handling = annotation.ObjectCreationHandling;
         property.write = &write_member<T, index>;
         property.read = &read_member<T, index>;
+        property.is_null = &member_is_null<T, index>;
         properties.push_back(std::move(property));
     }
     return runtime_object_contract(std::move(properties));

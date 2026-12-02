@@ -7,6 +7,7 @@
 #pragma once
 
 #include <reflect_json/serialization/setting.hpp>
+#include <reflect_json/serialization/setting_enums.hpp>
 
 #include <meta>
 #include <string_view>
@@ -17,42 +18,6 @@ namespace reflect_json {
 /// Gives a string literal static storage so that an annotation can hold it:
 /// `JsonProperty{.PropertyName = str("full_name")}`.
 consteval const char* str(std::string_view text) { return std::define_static_string(text); }
-
-/// Whether a property must be present and whether it may be null.
-enum class Required {
-    Default = 0,      ///< Neither required nor forbidden to be null.
-    AllowNull = 1,    ///< Must be present; may be null.
-    Always = 2,       ///< Must be present and not null.
-    DisallowNull = 3, ///< May be missing; must not be null when present.
-};
-
-/// Whether null values are written.
-enum class NullValueHandling {
-    Include = 0, ///< Write null values.
-    Ignore = 1,  ///< Leave out properties whose value is null.
-};
-
-/// How members equal to their default value are handled.
-enum class DefaultValueHandling {
-    Include = 0,           ///< Write and read them as usual.
-    Ignore = 1,            ///< Leave out members equal to their default when writing.
-    Populate = 2,          ///< Set missing members to their default when reading.
-    IgnoreAndPopulate = 3, ///< Both Ignore and Populate.
-};
-
-/// Whether reading reuses the value a member already holds.
-enum class ObjectCreationHandling {
-    Auto = 0,    ///< Reuse existing values, create new ones when needed.
-    Reuse = 1,   ///< Always reuse existing values.
-    Replace = 2, ///< Always create new values.
-};
-
-/// Which members a class serializes.
-enum class MemberSerialization {
-    OptOut = 0, ///< Public members, except those marked JsonIgnore.
-    OptIn = 1,  ///< Only members marked JsonProperty or JsonRequired.
-    Fields = 2, ///< Every data member, public or not.
-};
 
 /// Sets how one member is serialized. Fields left out don't change the
 /// defaults.
@@ -88,6 +53,8 @@ struct JsonObject {
     std::meta::info NamingStrategy = {};
     /// Whether every member is required, and how.
     detail::setting<reflect_json::Required> ItemRequired = {};
+    /// The NullValueHandling for every member without its own.
+    detail::setting<reflect_json::NullValueHandling> ItemNullValueHandling = {};
 };
 
 namespace detail {
@@ -123,6 +90,12 @@ consteval std::string_view repeated_annotation(std::meta::info member) {
         return "JsonRequired";
     }
     return {};
+}
+
+/// The class's JsonObject annotation, or a default one.
+consteval JsonObject json_object_of(std::meta::info type) {
+    const auto found = annotations_of_type<JsonObject>(type);
+    return found.empty() ? JsonObject{} : std::meta::extract<JsonObject>(found[0]);
 }
 
 /// Whether the member is left out with JsonIgnore.

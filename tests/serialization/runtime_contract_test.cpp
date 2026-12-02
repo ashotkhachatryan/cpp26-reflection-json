@@ -102,11 +102,12 @@ TEST_CASE("the type-erased functions read and write one member", "[runtime_contr
     item.Name = "pen";
     item.Flags = 5;
 
+    const detail::serialization_context context;
     std::string out;
     JsonTextWriter writer(out);
     writer.WriteStartArray();
-    properties[1].write(writer, &item);
-    properties[5].write(writer, &item);
+    properties[1].write(writer, &item, context);
+    properties[5].write(writer, &item, context);
     writer.WriteEndArray();
     writer.Close();
     CHECK(out == R"(["pen",5])");
@@ -114,12 +115,12 @@ TEST_CASE("the type-erased functions read and write one member", "[runtime_contr
     JsonTextReader reader(R"({"item_name":"ink","Flags":9,"Fixed":1})");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
-    properties[1].read(reader, &item);
+    properties[1].read(reader, &item, properties[1], context);
     REQUIRE(reader.Read());
-    properties[5].read(reader, &item);
+    properties[5].read(reader, &item, properties[5], context);
     REQUIRE(reader.Read());
     // A const member's value is skipped.
-    properties[4].read(reader, &item);
+    properties[4].read(reader, &item, properties[4], context);
     REQUIRE(reader.Read());
     CHECK(reader.TokenType() == JsonToken::EndObject);
     CHECK(item.Name == "ink");

@@ -158,15 +158,15 @@ bool advance_for(JsonReader& reader) {
 }
 
 template <typename T>
-void read_current(JsonReader& reader, T& out);
+void read_current(JsonReader& reader, T& out, const serialization_context& context);
 
 /// Reads the next value into `out`.
 template <typename T>
-void read_value(JsonReader& reader, T& out) {
+void read_value(JsonReader& reader, T& out, const serialization_context& context) {
     if (!advance_for<T>(reader)) {
         throw_serialization_error(reader, "Unexpected end when deserializing value.");
     }
-    read_current(reader, out);
+    read_current(reader, out, context);
 }
 
 template <typename T>
@@ -254,26 +254,39 @@ void read_enum(JsonReader& reader, E& out) {
 
 /// A property name and the index of its member in the contract.
 /// Reads the value after a property name into member I of the T at
-/// `object`.
+/// `object`. A null is skipped when the property's NullValueHandling is
+/// Ignore, leaving the member as it is.
 template <typename T, std::size_t I>
-void read_member(JsonReader& reader, void* object) {
+void read_member(JsonReader& reader, void* object, const runtime_property& property,
+                 const serialization_context& context) {
     constexpr std::meta::info member = object_contract<T>::members[I];
-    T& target = *static_cast<T*>(object);
     if constexpr (!is_writable_member(member)) {
         // Const and reference members are written but never read.
         reader.Skip();
-    } else if constexpr (std::meta::is_bit_field(member)) {
-        // A bit-field can't bind to a reference: read into a temporary.
-        typename[:std::meta::type_of(member):] value{};
-        read_value(reader, value);
-        target.[:member:] = value;
     } else {
-        read_value(reader, target.[:member:]);
+        using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+        if (!advance_for<M>(reader)) {
+            throw_serialization_error(reader, "Unexpected end when deserializing value.");
+        }
+        const JsonToken token = reader.TokenType();
+        if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
+            property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
+            return;
+        }
+        T& target = *static_cast<T*>(object);
+        if constexpr (std::meta::is_bit_field(member)) {
+            // A bit-field can't bind to a reference: read into a temporary.
+            M value{};
+            read_current(reader, value, context);
+            target.[:member:] = value;
+        } else {
+            read_current(reader, target.[:member:], context);
+        }
     }
 }
 
 template <typename T>
-void read_object(JsonReader& reader, T& out) {
+void read_object(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartObject) {
         if (reader.TokenType() == JsonToken::StartArray) {
             throw_serialization_error(reader, std::string("Cannot deserialize the current JSON array (e.g. [1,2,3]) "
@@ -290,7 +303,7 @@ void read_object(JsonReader& reader, T& out) {
         }
         const auto& name = std::get<std::string>(reader.Value());
         if (const runtime_property* property = runtime_contract_of<T>().find(name)) {
-            property->read(reader, &out);
+            property->read(reader, &out, *property, context);
         } else {
             // Properties without a member are skipped.
             reader.Skip();
@@ -330,7 +343,7 @@ void append_element(C& container, E&& element) {
 /// what they hold and get the new elements added; a fixed-size array must
 /// get exactly as many elements as it has.
 template <typename T>
-void read_sequence(JsonReader& reader, T& out) {
+void read_sequence(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartArray) {
         if (reader.TokenType() == JsonToken::StartObject) {
             throw_needs_array(reader, type_name<T>);
@@ -352,10 +365,10 @@ void read_sequence(JsonReader& reader, T& out) {
                                                       std::string(type_name<T>) + "', which holds " +
                                                       std::to_string(std::size(out)) + ".");
             }
-            read_current(reader, out[count]);
+            read_current(reader, out[count], context);
         } else {
             E element{};
-            read_current(reader, element);
+            read_current(reader, element, context);
             append_element(out, std::move(element));
         }
         ++count;
@@ -416,7 +429,7 @@ std::optional<K> key_from_string(std::string_view text) {
 /// Reads a JSON object into a map. A key already in the map gets the new
 /// value; the map's other entries stay.
 template <typename T>
-void read_map(JsonReader& reader, T& out) {
+void read_map(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartObject) {
         if (reader.TokenType() == JsonToken::StartArray) {
             throw_serialization_error(reader, std::string("Cannot deserialize the current JSON array (e.g. [1,2,3]) "
@@ -440,7 +453,7 @@ void read_map(JsonReader& reader, T& out) {
                                                   type_name<K> + "'.");
         }
         V value{};
-        read_value(reader, value);
+        read_value(reader, value, context);
         if constexpr (requires { out.insert_or_assign(*key, std::move(value)); }) {
             out.insert_or_assign(*key, std::move(value));
         } else {
@@ -451,19 +464,20 @@ void read_map(JsonReader& reader, T& out) {
 }
 
 template <typename T, std::size_t I>
-void read_tuple_item(JsonReader& reader, T& tuple) {
-    read_value(reader, std::get<I>(tuple));
+void read_tuple_item(JsonReader& reader, T& tuple, const serialization_context& context) {
+    read_value(reader, std::get<I>(tuple), context);
 }
 
 /// Reads a JSON object with the properties Item1, Item2... into a tuple.
 template <typename T>
-void read_tuple(JsonReader& reader, T& out) {
+void read_tuple(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartObject) {
         throw_conversion_error<T>(reader);
     }
     constexpr std::size_t size = std::tuple_size_v<T>;
     static constexpr auto readers = []<std::size_t... I>(std::index_sequence<I...>) {
-        return std::array<void (*)(JsonReader&, T&), size>{&read_tuple_item<T, I>...};
+        return std::array<void (*)(JsonReader&, T&, const serialization_context&), size>{
+            &read_tuple_item<T, I>...};
     }(std::make_index_sequence<size>());
     while (read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
@@ -477,7 +491,7 @@ void read_tuple(JsonReader& reader, T& out) {
                                  return true;
                              }).value_or(false);
         if (is_item && index >= 1 && index <= size) {
-            readers[index - 1](reader, out);
+            readers[index - 1](reader, out, context);
         } else {
             reader.Skip();
         }
@@ -488,7 +502,7 @@ void read_tuple(JsonReader& reader, T& out) {
 /// Converts the reader's current token, and for containers everything up
 /// to their end, into `out`.
 template <typename T>
-void read_current(JsonReader& reader, T& out) {
+void read_current(JsonReader& reader, T& out, const serialization_context& context) {
     constexpr type_category category = category_of<T>;
     const JsonToken token = reader.TokenType();
     if constexpr (category == type_category::nullable) {
@@ -501,17 +515,17 @@ void read_current(JsonReader& reader, T& out) {
         }
         if (out) {
             // An existing value is reused and filled in.
-            read_current(reader, *out);
+            read_current(reader, *out, context);
         } else if constexpr (std::same_as<T, std::optional<V>>) {
             out.emplace();
-            read_current(reader, *out);
+            read_current(reader, *out, context);
         } else if constexpr (std::same_as<T, std::shared_ptr<V>>) {
             auto value = std::make_shared<V>();
-            read_current(reader, *value);
+            read_current(reader, *value, context);
             out = std::move(value);
         } else {
             auto value = std::make_unique<V>();
-            read_current(reader, *value);
+            read_current(reader, *value, context);
             out = std::move(value);
         }
         return;
@@ -563,15 +577,15 @@ void read_current(JsonReader& reader, T& out) {
         } else if constexpr (category == type_category::enumeration) {
             read_enum(reader, out);
         } else if constexpr (category == type_category::sequence) {
-            read_sequence(reader, out);
+            read_sequence(reader, out, context);
         } else if constexpr (category == type_category::map) {
-            read_map(reader, out);
+            read_map(reader, out, context);
         } else if constexpr (category == type_category::tuple) {
-            read_tuple(reader, out);
+            read_tuple(reader, out, context);
         } else if constexpr (category == type_category::object) {
             static_assert(std::is_default_constructible_v<T>,
                           "reflect_json: deserializing a class needs a default constructor");
-            read_object(reader, out);
+            read_object(reader, out, context);
         } else {
             static_assert(always_false_reading<T>, "reflect_json: this type can't be deserialized");
         }

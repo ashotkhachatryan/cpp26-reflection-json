@@ -3,6 +3,7 @@
 
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/serialization/setting.hpp>
+#include <reflect_json/serialization/setting_enums.hpp>
 
 #include <functional>
 #include <optional>
@@ -27,9 +28,19 @@ struct JsonSerializerSettings {
     /// Unset means false, except that JsonConvert::DeserializeObject checks
     /// unless this is set to false.
     std::optional<bool> CheckAdditionalContent = {};
+
+    /// Whether null values are written, and read into members. Unset means
+    /// NullValueHandling::Include. A member's JsonProperty setting wins.
+    std::optional<reflect_json::NullValueHandling> NullValueHandling = {};
 };
 
 namespace detail {
+
+/// The settings of one serialization call, resolved, as the read and write
+/// functions see them.
+struct serialization_context {
+    reflect_json::NullValueHandling null_value_handling = reflect_json::NullValueHandling::Include;
+};
 
 /// The function behind JsonConvert::DefaultSettings(); empty by default.
 inline std::function<JsonSerializerSettings()>& default_settings() {
