@@ -26,6 +26,7 @@ add_executable(reflect_json_tests
   serialization/default_value_handling_test.cpp
   serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
+  serialization/enum_test.cpp
   serialization/member_selection_test.cpp
   serialization/naming_strategy_test.cpp
   serialization/null_value_handling_test.cpp

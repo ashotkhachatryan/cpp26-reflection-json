@@ -226,6 +226,71 @@ inline constexpr auto enum_entries = [] consteval {
     return std::define_static_array(entries);
 }();
 
+/// Parses an enum from text: a name (exactly, then ignoring ASCII case), an
+/// integer (surrounding whitespace and a leading `+` allowed), or names
+/// separated by commas, whose values are combined with `|`. Values without
+/// a name are kept as they are. No value if the text matches none of these.
+template <typename E>
+std::optional<E> parse_enum(std::string_view text) {
+    using U = std::underlying_type_t<E>;
+    const auto find_name = [](std::string_view name) -> std::optional<E> {
+        for (const auto& entry : enum_entries<E>) {
+            if (name == entry.name) {
+                return entry.value;
+            }
+        }
+        for (const auto& entry : enum_entries<E>) {
+            if (equals_ignoring_ascii_case(name, entry.name)) {
+                return entry.value;
+            }
+        }
+        return std::nullopt;
+    };
+    const auto is_space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    const auto trim = [&](std::string_view part) {
+        while (!part.empty() && is_space(part.front())) {
+            part.remove_prefix(1);
+        }
+        while (!part.empty() && is_space(part.back())) {
+            part.remove_suffix(1);
+        }
+        return part;
+    };
+    if (const auto whole = find_name(text)) {
+        return whole;
+    }
+    const std::string_view trimmed = trim(text);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+    if ((trimmed.front() >= '0' && trimmed.front() <= '9') || trimmed.front() == '-' || trimmed.front() == '+') {
+        std::string_view digits = trimmed;
+        if (digits.front() == '+') {
+            digits.remove_prefix(1);
+        }
+        U number{};
+        const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+        if (!digits.empty() && result.ec == std::errc() && result.ptr == digits.data() + digits.size()) {
+            return static_cast<E>(number);
+        }
+    }
+    std::make_unsigned_t<U> combined = 0;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find(',', start);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        const auto part = find_name(trim(text.substr(start, end - start)));
+        if (!part) {
+            return std::nullopt;
+        }
+        combined |= static_cast<std::make_unsigned_t<U>>(static_cast<U>(*part));
+        start = end + 1;
+    }
+    return static_cast<E>(static_cast<U>(combined));
+}
+
 template <typename E>
 void read_enum(JsonReader& reader, E& out) {
     using U = std::underlying_type_t<E>;
@@ -235,23 +300,8 @@ void read_enum(JsonReader& reader, E& out) {
         return;
     }
     if (reader.TokenType() == JsonToken::String) {
-        // A name, matched exactly first and then ignoring case, or a number.
-        const auto& text = std::get<std::string>(reader.Value());
-        for (const auto& entry : enum_entries<E>) {
-            if (text == entry.name) {
-                out = entry.value;
-                return;
-            }
-        }
-        for (const auto& entry : enum_entries<E>) {
-            if (equals_ignoring_ascii_case(text, entry.name)) {
-                out = entry.value;
-                return;
-            }
-        }
-        const auto result = std::from_chars(text.data(), text.data() + text.size(), number);
-        if (!text.empty() && result.ec == std::errc() && result.ptr == text.data() + text.size()) {
-            out = static_cast<E>(number);
+        if (const auto parsed = parse_enum<E>(std::get<std::string>(reader.Value()))) {
+            out = *parsed;
             return;
         }
     }
@@ -489,20 +539,7 @@ std::optional<K> key_from_string(std::string_view text) {
         }
         return value;
     } else if constexpr (std::is_enum_v<K>) {
-        for (const auto& entry : enum_entries<K>) {
-            if (text == entry.name) {
-                return entry.value;
-            }
-        }
-        for (const auto& entry : enum_entries<K>) {
-            if (equals_ignoring_ascii_case(text, entry.name)) {
-                return entry.value;
-            }
-        }
-        if (const auto number = key_from_string<std::underlying_type_t<K>>(text)) {
-            return static_cast<K>(*number);
-        }
-        return std::nullopt;
+        return parse_enum<K>(text);
     } else {
         static_assert(always_false_reading<K>, "reflect_json: this map key type can't be read from a JSON property "
                                                "name");
