@@ -94,8 +94,16 @@ TEST_CASE("numbers end at whitespace, commas and closing brackets", "[json_text_
 TEST_CASE("a letter inside a number is an unexpected character", "[json_text_reader][numbers]") {
     CHECK(error_of("0aq2dun13.hod") ==
           "Unexpected character encountered while parsing number: q. Path '', line 1, position 2.");
+    CHECK(error_of("[1:") ==
+          "Unexpected character encountered while parsing number: :. Path '', line 1, position 2.");
+}
+
+TEST_CASE("a number also ends at ')' and '/'", "[json_text_reader][numbers]") {
+    // The character is then reported as text after a value.
     CHECK(error_of("[1)") ==
-          "Unexpected character encountered while parsing number: ). Path '', line 1, position 2.");
+          "After parsing a value an unexpected character was encountered: ). Path '[0]', line 1, position 2.");
+    CHECK(error_of("[1/") ==
+          "After parsing a value an unexpected character was encountered: /. Path '[0]', line 1, position 2.");
 }
 
 TEST_CASE("text that isn't a number is reported with its position after it",

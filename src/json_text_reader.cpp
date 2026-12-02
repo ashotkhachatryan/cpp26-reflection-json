@@ -405,7 +405,9 @@ void JsonTextReader::parse_number() {
     while (!at_end() && is_number_character(text_[pos_])) {
         ++pos_;
     }
-    if (!at_end() && !is_separator(text_[pos_])) {
+    // A number also ends at ')' and '/'; what follows is then checked as the
+    // text after a value.
+    if (!at_end() && !is_separator(text_[pos_]) && text_[pos_] != ')' && text_[pos_] != '/') {
         throw CreateException(std::format("Unexpected character encountered while parsing number: {}.",
                                           character_at(pos_)));
     }
