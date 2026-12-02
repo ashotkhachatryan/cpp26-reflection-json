@@ -134,7 +134,10 @@ struct nullable_value<std::shared_ptr<T>> {
 template <typename T>
 bool advance_for(JsonReader& reader) {
     constexpr type_category category = category_of<T>;
-    if constexpr (category == type_category::nullable) {
+    if constexpr (has_type_converter<T>) {
+        // A converter reads the tokens as they are.
+        return read_skipping_comments(reader);
+    } else if constexpr (category == type_category::nullable) {
         return advance_for<typename nullable_value<T>::type>(reader);
     } else {
         if constexpr (std::same_as<T, bool>) {
@@ -357,6 +360,24 @@ void read_member(JsonReader& reader, void* object, const runtime_property& prope
     if constexpr (!is_writable_member(member)) {
         // Const and reference members are written but never read.
         reader.Skip();
+    } else if constexpr (converter_annotation(member) != std::meta::info{}) {
+        using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+        const JsonConverter<M>& converter =
+            converter_from<M, std::remove_cv_t<typename[:std::meta::type_of(converter_annotation(member)):]>>();
+        T& target = *static_cast<T*>(object);
+        if (!converter.CanRead()) {
+            read_property_value(reader, target.[:member:], property, context, member_default<T, I>());
+            return;
+        }
+        if (!read_skipping_comments(reader)) {
+            throw_serialization_error(reader, "Unexpected end when deserializing value.");
+        }
+        const JsonToken token = reader.TokenType();
+        if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
+            property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
+            return;
+        }
+        target.[:member:] = converter.ReadJson(reader, &target.[:member:], serializer_of(context));
     } else {
         using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
         T& target = *static_cast<T*>(object);
@@ -626,6 +647,13 @@ void read_tuple(JsonReader& reader, T& out, const serialization_context& context
 template <typename T>
 void read_current(JsonReader& reader, T& out, const serialization_context& context) {
     constexpr type_category category = category_of<T>;
+    if constexpr (has_type_converter<T>) {
+        const JsonConverter<T>& converter = type_converter<T>();
+        if (converter.CanRead()) {
+            out = converter.ReadJson(reader, &out, serializer_of(context));
+            return;
+        }
+    }
     const JsonToken token = reader.TokenType();
     if constexpr (category == type_category::nullable) {
         static_assert(!std::is_pointer_v<T>, "reflect_json: raw pointers can't be deserialized; use a smart pointer "

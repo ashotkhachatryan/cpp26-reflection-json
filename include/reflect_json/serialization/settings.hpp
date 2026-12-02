@@ -43,11 +43,15 @@ struct JsonSerializerSettings {
     std::optional<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
 };
 
+class JsonSerializer;
+
 namespace detail {
 
 /// The settings of one serialization call, resolved, as the read and write
 /// functions see them.
 struct serialization_context {
+    /// The serializer converters get, if the call has one.
+    const JsonSerializer* serializer = nullptr;
     reflect_json::NullValueHandling null_value_handling = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling = reflect_json::MissingMemberHandling::Ignore;

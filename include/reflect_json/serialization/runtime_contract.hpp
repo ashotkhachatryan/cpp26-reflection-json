@@ -340,7 +340,8 @@ struct member_summary {
 consteval member_summary summarize_member(std::meta::info type, std::meta::info member, const char* name) {
     const std::size_t offset = member_offset(type, member);
     const bool shared = offset != no_offset && !std::meta::is_reference_type(std::meta::type_of(member)) &&
-                        default_value_annotation(member) == std::meta::info{};
+                        default_value_annotation(member) == std::meta::info{} &&
+                        converter_annotation(member) == std::meta::info{};
     return {.name = name,
             .underlying_name = std::define_static_string(std::meta::identifier_of(member)),
             .annotation = json_property_of(member),

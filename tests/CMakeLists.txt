@@ -23,6 +23,7 @@ add_executable(reflect_json_tests
   serialization/annotations_test.cpp
   serialization/constructor_test.cpp
   serialization/contract_test.cpp
+  serialization/converter_test.cpp
   serialization/default_value_handling_test.cpp
   serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
@@ -68,6 +69,8 @@ add_compile_fail_test(ambiguous_constructor compile_fail/ambiguous_constructor.c
   "unable to find a constructor to use for type 'Ambiguous'")
 add_compile_fail_test(two_json_constructors compile_fail/two_json_constructors.cpp
   "more than one constructor of 'Twice' is marked JsonConstructor")
+add_compile_fail_test(converter_wrong_type compile_fail/converter_wrong_type.cpp
+  "names a converter that doesn't derive from")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
 

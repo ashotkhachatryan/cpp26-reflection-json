@@ -79,7 +79,16 @@ template <typename T, std::size_t I>
 void write_member(JsonWriter& writer, const void* object, const serialization_context& context) {
     constexpr std::meta::info member = object_contract<T>::members[I];
     const T& value = *static_cast<const T*>(object);
-    if constexpr (std::meta::is_bit_field(member)) {
+    if constexpr (converter_annotation(member) != std::meta::info{}) {
+        using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+        const JsonConverter<M>& converter =
+            converter_from<M, std::remove_cv_t<typename[:std::meta::type_of(converter_annotation(member)):]>>();
+        if (converter.CanWrite()) {
+            converter.WriteJson(writer, value.[:member:], serializer_of(context));
+        } else {
+            write_value(writer, value.[:member:], context);
+        }
+    } else if constexpr (std::meta::is_bit_field(member)) {
         // A bit-field can't bind to a reference.
         const auto copy = value.[:member:];
         write_value(writer, copy, context);
@@ -139,6 +148,13 @@ void write_tuple(JsonWriter& writer, const T& value, const serialization_context
 template <typename T>
 void write_value(JsonWriter& writer, const T& value, const serialization_context& context) {
     constexpr type_category category = category_of<T>;
+    if constexpr (has_type_converter<T>) {
+        const JsonConverter<T>& converter = type_converter<T>();
+        if (converter.CanWrite()) {
+            converter.WriteJson(writer, value, serializer_of(context));
+            return;
+        }
+    }
     if constexpr (std::is_bounded_array_v<T> && category == type_category::string) {
         // Up to the first NUL, and never past the end of the array.
         const std::string_view all(value, std::extent_v<T>);
@@ -289,7 +305,7 @@ public:
     /// Writes `value` to `writer`.
     template <typename T>
     void Serialize(JsonWriter& writer, const T& value) const {
-        const detail::serialization_context context = this->context();
+        const detail::serialization_context context = this->context(this);
         const reflect_json::Formatting previous = writer.Formatting();
         if (formatting_) {
             writer.Formatting(*formatting_);
@@ -329,6 +345,15 @@ private:
         bool changed_;
     };
 
+    /// The serializer converters get while reading: this one, but without
+    /// CheckAdditionalContent, so that a converter can read a part of the
+    /// JSON with Deserialize.
+    [[nodiscard]] JsonSerializer for_converters() const {
+        JsonSerializer inner = *this;
+        inner.check_additional_content_ = false;
+        return inner;
+    }
+
     /// Copies the fields of `settings` that are set.
     void apply(const JsonSerializerSettings& settings) {
         if (settings.Formatting) {
@@ -351,16 +376,19 @@ private:
         }
     }
 
-    /// The settings as the read and write functions see them.
-    [[nodiscard]] detail::serialization_context context() const noexcept {
-        return {.null_value_handling = null_value_handling_,
+    /// The settings as the read and write functions see them, with the
+    /// serializer converters get.
+    [[nodiscard]] detail::serialization_context context(const JsonSerializer* for_converters) const noexcept {
+        return {.serializer = for_converters,
+                .null_value_handling = null_value_handling_,
                 .default_value_handling = default_value_handling_,
                 .missing_member_handling = missing_member_handling_};
     }
 
     template <typename T>
     [[nodiscard]] T deserialize_value(JsonReader& reader) const {
-        const detail::serialization_context context = this->context();
+        const JsonSerializer inner = for_converters();
+        const detail::serialization_context context = this->context(&inner);
         if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader)) {
             if constexpr (category_of<T> == type_category::nullable) {
                 return T{};
@@ -374,7 +402,8 @@ private:
 
     template <typename T>
     void populate_value(JsonReader& reader, T& target) const {
-        const detail::serialization_context context = this->context();
+        const JsonSerializer inner = for_converters();
+        const detail::serialization_context context = this->context(&inner);
         while (reader.TokenType() == JsonToken::None || reader.TokenType() == JsonToken::Comment) {
             if (!reader.Read()) {
                 detail::throw_serialization_error(reader, "No JSON content found.");
@@ -413,5 +442,10 @@ private:
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
 };
+
+inline const JsonSerializer& detail::default_serializer() {
+    static const JsonSerializer serializer;
+    return serializer;
+}
 
 } // namespace reflect_json

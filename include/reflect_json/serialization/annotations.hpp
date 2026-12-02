@@ -6,10 +6,14 @@
 // storage, as annotation values must.
 #pragma once
 
+#include <reflect_json/serialization/json_converter.hpp>
 #include <reflect_json/serialization/setting.hpp>
 #include <reflect_json/serialization/setting_enums.hpp>
+#include <reflect_json/serialization/settings.hpp>
 
+#include <concepts>
 #include <meta>
+#include <type_traits>
 #include <string_view>
 #include <vector>
 
@@ -103,6 +107,49 @@ consteval std::string_view repeated_annotation(std::meta::info member) {
 consteval JsonObject json_object_of(std::meta::info type) {
     const auto found = annotations_of_type<JsonObject>(type);
     return found.empty() ? JsonObject{} : std::meta::extract<JsonObject>(found[0]);
+}
+
+/// The JsonConverterAttribute on `target` (a type or member), or a null
+/// reflection.
+consteval std::meta::info converter_annotation(std::meta::info target) {
+    for (const std::meta::info annotation : std::meta::annotations_of(target)) {
+        const std::meta::info type = std::meta::remove_cv(std::meta::type_of(annotation));
+        if (std::meta::has_template_arguments(type) && std::meta::template_of(type) == ^^JsonConverterAttribute) {
+            return annotation;
+        }
+    }
+    return {};
+}
+
+/// Whether T, a class or enum, has a JsonConverterAttribute.
+template <typename T>
+inline constexpr bool has_type_converter = [] consteval {
+    if constexpr (std::is_class_v<T> || std::is_enum_v<T>) {
+        return converter_annotation(^^T) != std::meta::info{};
+    } else {
+        return false;
+    }
+}();
+
+/// The converter named by an annotation, checked to convert T.
+template <typename T, typename Attribute>
+const JsonConverter<T>& converter_from() {
+    using Converter = typename converter_of<Attribute>::type;
+    static_assert(std::derived_from<Converter, JsonConverter<T>>,
+                  "reflect_json: a JsonConverterAttribute names a converter that doesn't derive from "
+                  "JsonConverter<T> for the type it is attached to");
+    return converter_of<Attribute>::instance();
+}
+
+/// T's own converter.
+template <typename T>
+const JsonConverter<T>& type_converter() {
+    return converter_from<T, std::remove_cv_t<typename[:std::meta::type_of(converter_annotation(^^T)):]>>();
+}
+
+/// The serializer to hand converters.
+inline const JsonSerializer& serializer_of(const serialization_context& context) {
+    return context.serializer != nullptr ? *context.serializer : default_serializer();
 }
 
 /// Whether the member is left out with JsonIgnore.

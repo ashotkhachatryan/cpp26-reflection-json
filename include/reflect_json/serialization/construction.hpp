@@ -326,6 +326,12 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
 
 template <typename T>
 T create_value(JsonReader& reader, const serialization_context& context) {
+    if constexpr (has_type_converter<T>) {
+        const JsonConverter<T>& converter = type_converter<T>();
+        if (converter.CanRead()) {
+            return converter.ReadJson(reader, nullptr, serializer_of(context));
+        }
+    }
     if constexpr (category_of<T> == type_category::object) {
         static_assert(constructor_error<T>[0] == '\0', std::string_view(constructor_error<T>));
         if constexpr (uses_constructor<T>) {
