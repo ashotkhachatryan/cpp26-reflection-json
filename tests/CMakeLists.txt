@@ -26,6 +26,7 @@ add_executable(reflect_json_tests
   serialization/deserialize_test.cpp
   serialization/populate_test.cpp
   serialization/serialization_errors_test.cpp
+  serialization/settings_test.cpp
   serialization/serialize_test.cpp
   serialization/type_category_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE

@@ -6,6 +6,8 @@
 // storage, as annotation values must.
 #pragma once
 
+#include <reflect_json/serialization/setting.hpp>
+
 #include <meta>
 #include <string_view>
 #include <vector>
@@ -51,22 +53,6 @@ enum class MemberSerialization {
     OptIn = 1,  ///< Only members marked JsonProperty or JsonRequired.
     Fields = 2, ///< Every data member, public or not.
 };
-
-namespace detail {
-
-/// A setting that may be left unset, so that a wider setting applies.
-template <typename T>
-struct setting {
-    T value{};
-    bool has_value = false;
-
-    constexpr setting() = default;
-    constexpr setting(T v) : value(v), has_value(true) {} // NOLINT: implicit, for designated initializers
-
-    [[nodiscard]] constexpr T value_or(T fallback) const { return has_value ? value : fallback; }
-};
-
-} // namespace detail
 
 /// Sets how one member is serialized. Fields left out don't change the
 /// defaults.

@@ -5,6 +5,7 @@
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/deserializer.hpp>
+#include <reflect_json/serialization/settings.hpp>
 #include <reflect_json/serialization/type_category.hpp>
 
 #include <cstddef>
@@ -13,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -153,15 +155,140 @@ void write_value(JsonWriter& writer, const T& value) {
 /// null.
 class JsonSerializer {
 public:
+    /// A serializer with every setting at its default.
+    [[nodiscard]] static JsonSerializer Create() { return {}; }
+
+    /// A serializer with the given settings; JsonConvert::DefaultSettings()
+    /// don't apply.
+    [[nodiscard]] static JsonSerializer Create(const JsonSerializerSettings& settings) {
+        JsonSerializer serializer;
+        serializer.apply(settings);
+        return serializer;
+    }
+
+    /// A serializer with JsonConvert::DefaultSettings(), if any.
+    [[nodiscard]] static JsonSerializer CreateDefault() {
+        JsonSerializer serializer;
+        if (const auto& defaults = detail::default_settings()) {
+            serializer.apply(defaults());
+        }
+        return serializer;
+    }
+
+    /// A serializer with JsonConvert::DefaultSettings(), if any, and then
+    /// the fields of `settings` that are set, which win.
+    [[nodiscard]] static JsonSerializer CreateDefault(const JsonSerializerSettings& settings) {
+        JsonSerializer serializer = CreateDefault();
+        serializer.apply(settings);
+        return serializer;
+    }
+
     /// The formatting applied to the writer while serializing, if set.
     [[nodiscard]] std::optional<reflect_json::Formatting> Formatting() const noexcept { return formatting_; }
     void Formatting(std::optional<reflect_json::Formatting> value) noexcept { formatting_ = value; }
 
+    /// The MaxDepth given to the reader while reading, or no value when
+    /// the serializer leaves the reader's own limit alone or removes it.
+    [[nodiscard]] std::optional<int> MaxDepth() const noexcept { return max_depth_.value; }
+
+    /// Sets MaxDepth; `std::nullopt` removes the reader's limit while
+    /// reading. Throws `std::invalid_argument` if the value is not positive.
+    void MaxDepth(std::optional<int> value) {
+        if (value && *value <= 0) {
+            throw std::invalid_argument("Value must be positive.");
+        }
+        max_depth_ = value;
+    }
+
+    /// Whether Deserialize throws if anything but comments follows the
+    /// value. The default is false.
+    [[nodiscard]] bool CheckAdditionalContent() const noexcept { return check_additional_content_.value_or(false); }
+    void CheckAdditionalContent(bool value) noexcept { check_additional_content_ = value; }
+
     /// Reads a T from `reader`: from its current token if it has one, or
     /// else from the next. Throws JsonSerializationException when the JSON
     /// doesn't fit T, and if there is no JSON and T isn't nullable.
+    ///
+    /// With CheckAdditionalContent(), anything but comments after the value
+    /// throws JsonSerializationException.
     template <typename T>
     [[nodiscard]] T Deserialize(JsonReader& reader) const {
+        const max_depth_scope scope(reader, max_depth_);
+        T result = deserialize_value<T>(reader);
+        if (CheckAdditionalContent()) {
+            detail::check_additional_content(reader);
+        }
+        return result;
+    }
+
+    /// Reads the JSON object or array at the reader into an existing
+    /// value: a class or map from an object, a sequence from an array.
+    /// Members without a property keep their value, collections get the
+    /// new elements added, and maps keep their other keys. Throws
+    /// JsonSerializationException for any other JSON or type.
+    template <typename T>
+    void Populate(JsonReader& reader, T& target) const {
+        const max_depth_scope scope(reader, max_depth_);
+        populate_value(reader, target);
+    }
+
+    /// Writes `value` to `writer`.
+    template <typename T>
+    void Serialize(JsonWriter& writer, const T& value) const {
+        const reflect_json::Formatting previous = writer.Formatting();
+        if (formatting_) {
+            writer.Formatting(*formatting_);
+        }
+        try {
+            detail::write_value(writer, value);
+        } catch (...) {
+            writer.Formatting(previous);
+            throw;
+        }
+        writer.Formatting(previous);
+    }
+
+private:
+    friend class JsonConvert;
+
+    /// Gives the reader the serializer's MaxDepth, if set, for one call.
+    class max_depth_scope {
+    public:
+        max_depth_scope(JsonReader& reader, const detail::setting<std::optional<int>>& max_depth)
+            : reader_(reader), previous_(reader.MaxDepth()), changed_(max_depth.has_value) {
+            if (changed_) {
+                reader_.MaxDepth(max_depth.value);
+            }
+        }
+        max_depth_scope(const max_depth_scope&) = delete;
+        max_depth_scope& operator=(const max_depth_scope&) = delete;
+        ~max_depth_scope() {
+            if (changed_) {
+                reader_.MaxDepth(previous_);
+            }
+        }
+
+    private:
+        JsonReader& reader_;
+        std::optional<int> previous_;
+        bool changed_;
+    };
+
+    /// Copies the fields of `settings` that are set.
+    void apply(const JsonSerializerSettings& settings) {
+        if (settings.Formatting) {
+            formatting_ = settings.Formatting;
+        }
+        if (settings.MaxDepth.has_value) {
+            MaxDepth(settings.MaxDepth.value);
+        }
+        if (settings.CheckAdditionalContent) {
+            check_additional_content_ = settings.CheckAdditionalContent;
+        }
+    }
+
+    template <typename T>
+    [[nodiscard]] T deserialize_value(JsonReader& reader) const {
         T result{};
         if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader)) {
             if constexpr (category_of<T> == type_category::nullable) {
@@ -175,13 +302,8 @@ public:
         return result;
     }
 
-    /// Reads the JSON object or array at the reader into an existing
-    /// value: a class or map from an object, a sequence from an array.
-    /// Members without a property keep their value, collections get the
-    /// new elements added, and maps keep their other keys. Throws
-    /// JsonSerializationException for any other JSON or type.
     template <typename T>
-    void Populate(JsonReader& reader, T& target) const {
+    static void populate_value(JsonReader& reader, T& target) {
         while (reader.TokenType() == JsonToken::None || reader.TokenType() == JsonToken::Comment) {
             if (!reader.Read()) {
                 detail::throw_serialization_error(reader, "No JSON content found.");
@@ -213,24 +335,9 @@ public:
         }
     }
 
-    /// Writes `value` to `writer`.
-    template <typename T>
-    void Serialize(JsonWriter& writer, const T& value) const {
-        const reflect_json::Formatting previous = writer.Formatting();
-        if (formatting_) {
-            writer.Formatting(*formatting_);
-        }
-        try {
-            detail::write_value(writer, value);
-        } catch (...) {
-            writer.Formatting(previous);
-            throw;
-        }
-        writer.Formatting(previous);
-    }
-
-private:
     std::optional<reflect_json::Formatting> formatting_;
+    detail::setting<std::optional<int>> max_depth_;
+    std::optional<bool> check_additional_content_;
 };
 
 } // namespace reflect_json
