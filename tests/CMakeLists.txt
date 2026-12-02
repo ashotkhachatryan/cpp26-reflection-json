@@ -5,6 +5,7 @@ add_executable(reflect_json_tests
   core/json_position_test.cpp
   core/json_reader_test.cpp
   core/json_text_reader_test.cpp
+  core/json_text_reader_lines_test.cpp
   core/json_text_reader_numbers_test.cpp
   core/json_text_reader_strings_test.cpp
   core/json_text_reader_utf8_test.cpp
