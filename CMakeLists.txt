@@ -17,6 +17,16 @@ if(REFLECT_JSON_WARNINGS_AS_ERRORS)
   target_compile_options(reflect_json_warnings INTERFACE -Werror)
 endif()
 
+# reflect_json_core: the compiled token layer (reader, writer, DOM). It must
+# not include <meta>, so it builds fast and with other compilers (D3, D10).
+add_library(reflect_json_core
+  src/exceptions.cpp)
+add_library(reflect_json::core ALIAS reflect_json_core)
+target_include_directories(reflect_json_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(reflect_json_core PUBLIC cxx_std_26)
+target_link_libraries(reflect_json_core PRIVATE reflect_json_warnings)
+
 option(REFLECT_JSON_BUILD_TESTS "Build the reflect_json tests" ON)
 if(REFLECT_JSON_BUILD_TESTS)
   include(FetchContent)
