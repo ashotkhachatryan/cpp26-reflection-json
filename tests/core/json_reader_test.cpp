@@ -457,3 +457,54 @@ TEST_CASE("generic typed reads give no value at the end of an object", "[json_re
     REQUIRE(reader.Read());
     CHECK(reader.ReadAsBoolean() == std::nullopt);
 }
+
+TEST_CASE("the generic ReadAsInt32 converts numbers and strings", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartArray},
+                         {T::Integer, std::int64_t{-5}},
+                         {T::Integer, std::uint64_t{7}},
+                         {T::Float, 2.5},
+                         {T::Float, 3.5},
+                         {T::Float, -2147483648.4},
+                         {T::String, std::string(" 42")},
+                         {T::Null},
+                         {T::EndArray}});
+    REQUIRE(reader.Read());
+    CHECK(reader.ReadAsInt32() == -5);
+    CHECK(reader.ReadAsInt32() == 7);
+    CHECK(reader.TokenType() == T::Integer);
+    CHECK(std::get<std::int64_t>(reader.Value()) == 7);
+    // Floats round to the nearest integer, ties to even.
+    CHECK(reader.ReadAsInt32() == 2);
+    CHECK(reader.ReadAsInt32() == 4);
+    CHECK(reader.ReadAsInt32() == -2147483647 - 1);
+    CHECK(reader.ReadAsInt32() == 42);
+    CHECK(reader.ReadAsInt32() == std::nullopt);
+    CHECK(reader.ReadAsInt32() == std::nullopt);
+}
+
+TEST_CASE("the generic ReadAsInt32 reports values out of range", "[json_reader][read_as]") {
+    ReplayReader reader({{T::Integer, std::int64_t{2147483648}},
+                         {T::Integer, std::uint64_t{18446744073709551615u}},
+                         {T::Integer, BigInteger::Parse("123456789012345678901234567890")},
+                         {T::Float, 3e10},
+                         {T::Float, std::numeric_limits<double>::quiet_NaN()},
+                         {T::Boolean, true}});
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Could not convert to integer: 2147483648. Path ''.");
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Could not convert to integer: 18446744073709551615. Path ''.");
+    CHECK_THROWS_WITH(reader.ReadAsInt32(),
+                      "Could not convert to integer: 123456789012345678901234567890. Path ''.");
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Could not convert to integer: 3e+10. Path ''.");
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Could not convert to integer: NaN. Path ''.");
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Error reading integer. Unexpected token: Boolean. Path ''.");
+}
+
+TEST_CASE("the generic ReadAsInt64 covers 64 bits", "[json_reader][read_as]") {
+    ReplayReader reader({{T::Integer, std::uint64_t{9223372036854775807u}},
+                         {T::Integer, std::uint64_t{9223372036854775808u}},
+                         {T::Float, -9223372036854775808.0},
+                         {T::Float, 9223372036854775808.0}});
+    CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::max());
+    CHECK_THROWS_WITH(reader.ReadAsInt64(), "Could not convert to integer: 9223372036854775808. Path ''.");
+    CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::min());
+    CHECK_THROWS_WITH(reader.ReadAsInt64(), "Could not convert to integer: 9223372036854775808. Path ''.");
+}

@@ -89,6 +89,22 @@ public:
     /// value. Any other token throws JsonReaderException.
     virtual std::optional<bool> ReadAsBoolean();
 
+    /// Reads the next value as a 32-bit integer.
+    ///
+    /// Comments are skipped. An Integer token in range gives its value; a
+    /// Float is rounded to the nearest integer, ties to even. A string is
+    /// parsed as a decimal integer with an optional sign and surrounding
+    /// whitespace; an empty string gives no value and becomes a Null token.
+    /// The current token becomes an Integer holding an `int64_t`. Null, the
+    /// end of an array or object and the end of the input give no value.
+    /// A value out of range, a string that isn't an integer and any other
+    /// token throw JsonReaderException.
+    virtual std::optional<int> ReadAsInt32();
+
+    /// Reads the next value as a 64-bit integer, with the same rules as
+    /// ReadAsInt32().
+    virtual std::optional<std::int64_t> ReadAsInt64();
+
     /// The type of the current token.
     [[nodiscard]] JsonToken TokenType() const noexcept { return token_type_; }
 
@@ -167,6 +183,8 @@ protected:
 
 private:
     std::optional<bool> read_boolean_string();
+    std::optional<std::int64_t> read_as_integer(std::int64_t min, std::int64_t max);
+    std::optional<std::int64_t> read_integer_string(std::int64_t min, std::int64_t max);
     void push(detail::container_type type);
     detail::container_type pop();
     void validate_end(JsonToken endToken);

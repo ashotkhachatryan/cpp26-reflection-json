@@ -5,9 +5,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace reflect_json;
 
@@ -210,4 +213,120 @@ TEST_CASE("ReadAsBoolean errors", "[json_text_reader][read_as]") {
     CHECK(missing_comma.ReadAsBoolean() == true);
     CHECK_THROWS_WITH(missing_comma.ReadAsBoolean(),
                       "After parsing a value an unexpected character was encountered: f. Path '[0]', line 1, position 6.");
+}
+
+namespace {
+
+template <typename F>
+std::string error_of(std::string_view json, F read) {
+    JsonTextReader reader(json);
+    try {
+        (void)read(reader);
+    } catch (const JsonReaderException& e) {
+        return e.what();
+    }
+    return "(no error)";
+}
+
+const auto read_int32 = [](JsonTextReader& reader) { return reader.ReadAsInt32(); };
+const auto read_int64 = [](JsonTextReader& reader) { return reader.ReadAsInt64(); };
+
+} // namespace
+
+TEST_CASE("ReadAsInt32 reads integers in range", "[json_text_reader][read_as]") {
+    for (auto [json, expected] : {std::pair{"1", 1}, std::pair{"-1", -1}, std::pair{"0", 0}, std::pair{"-0", 0},
+                                  std::pair{"2147483647", 2147483647}, std::pair{"-2147483648", -2147483647 - 1}}) {
+        JsonTextReader reader(json);
+        CHECK(reader.ReadAsInt32() == expected);
+        CHECK(reader.TokenType() == JsonToken::Integer);
+        CHECK(std::get<std::int64_t>(reader.Value()) == expected);
+    }
+}
+
+TEST_CASE("ReadAsInt32 errors on numbers", "[json_text_reader][read_as]") {
+    CHECK(error_of("9223372036854775807", read_int32) ==
+          "JSON integer 9223372036854775807 is too large or small for an Int32. Path '', line 1, position 19.");
+    CHECK(error_of("2147483648", read_int32) ==
+          "JSON integer 2147483648 is too large or small for an Int32. Path '', line 1, position 10.");
+    CHECK(error_of(std::string(76, '9') + "asdasdasd", read_int32) ==
+          "Unexpected character encountered while parsing number: s. Path '', line 1, position 77.");
+    CHECK(error_of("1E-06", read_int32) == "Input string '1E-06' is not a valid integer. Path '', line 1, position 5.");
+    CHECK(error_of("1.1", read_int32) == "Input string '1.1' is not a valid integer. Path '', line 1, position 3.");
+    CHECK(error_of("1.0", read_int32) == "Input string '1.0' is not a valid integer. Path '', line 1, position 3.");
+    CHECK(error_of("-", read_int32) == "Input string '-' is not a valid integer. Path '', line 1, position 1.");
+    CHECK(error_of("0aq2dun13.hod", read_int32) ==
+          "Unexpected character encountered while parsing number: q. Path '', line 1, position 2.");
+    CHECK(error_of("true", read_int32) ==
+          "Unexpected character encountered while parsing value: t. Path '', line 1, position 1.");
+    CHECK(error_of("]", read_int32) ==
+          "Unexpected character encountered while parsing value: ]. Path '', line 1, position 1.");
+}
+
+TEST_CASE("ReadAsInt32 errors leave the reader able to go on", "[json_text_reader][read_as]") {
+    const std::string json = "[\n  333333333333333333333333333333333333333,\n  3.3,\n  ,\n  0f\n]";
+    JsonTextReader reader = in_array(json);
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "JSON integer 333333333333333333333333333333333333333 is too large or "
+                                            "small for an Int32. Path '[0]', line 2, position 41.");
+    CHECK(reader.TokenType() == JsonToken::Undefined);
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Input string '3.3' is not a valid integer. Path '[1]', line 3, position 5.");
+    CHECK_THROWS_WITH(reader.ReadAsInt32(),
+                      "Unexpected character encountered while parsing value: ,. Path '[2]', line 4, position 3.");
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Input string '0f' is not a valid integer. Path '[3]', line 5, position 4.");
+    REQUIRE(reader.Read());
+    CHECK(reader.TokenType() == JsonToken::EndArray);
+}
+
+TEST_CASE("ReadAsInt32 recovers from an empty slot", "[json_text_reader][read_as]") {
+    JsonTextReader leading = in_array("[,1]");
+    CHECK_THROWS_WITH(leading.ReadAsInt32(),
+                      "Unexpected character encountered while parsing value: ,. Path '[0]', line 1, position 2.");
+    CHECK(leading.ReadAsInt32() == 1);
+
+    JsonTextReader middle = in_array("[1,,1]");
+    CHECK(middle.ReadAsInt32() == 1);
+    CHECK_THROWS_WITH(middle.ReadAsInt32(),
+                      "Unexpected character encountered while parsing value: ,. Path '[1]', line 1, position 4.");
+    CHECK(middle.ReadAsInt32() == 1);
+    CHECK(middle.ReadAsInt32() == std::nullopt);
+    CHECK(middle.TokenType() == JsonToken::EndArray);
+}
+
+TEST_CASE("ReadAsInt32 parses strings", "[json_text_reader][read_as]") {
+    JsonTextReader reader = in_array(R"(["12", " -7 ", "+3", "", null])");
+    CHECK(reader.ReadAsInt32() == 12);
+    CHECK(reader.TokenType() == JsonToken::Integer);
+    CHECK(reader.ReadAsInt32() == -7);
+    CHECK(reader.ReadAsInt32() == 3);
+    CHECK(reader.ReadAsInt32() == std::nullopt);
+    CHECK(reader.TokenType() == JsonToken::Null);
+    CHECK(reader.ReadAsInt32() == std::nullopt);
+    CHECK(reader.ReadAsInt32() == std::nullopt);
+    CHECK(reader.TokenType() == JsonToken::EndArray);
+
+    CHECK(error_of(R"("1.5")", read_int32) == "Could not convert string to integer: 1.5. Path '', line 1, position 5.");
+    CHECK(error_of(R"("2147483648")", read_int32) ==
+          "Could not convert string to integer: 2147483648. Path '', line 1, position 12.");
+    CHECK(error_of(R"("1 2")", read_int32) == "Could not convert string to integer: 1 2. Path '', line 1, position 5.");
+    CHECK(error_of(R"("+-1")", read_int32) == "Could not convert string to integer: +-1. Path '', line 1, position 5.");
+}
+
+TEST_CASE("ReadAsInt32 in an object", "[json_text_reader][read_as]") {
+    JsonTextReader reader(R"({"Name": 1.1})");
+    REQUIRE(reader.Read());
+    REQUIRE(reader.Read());
+    CHECK_THROWS_WITH(reader.ReadAsInt32(), "Input string '1.1' is not a valid integer. Path 'Name', line 1, position 12.");
+}
+
+TEST_CASE("ReadAsInt64 reads the full 64-bit range", "[json_text_reader][read_as]") {
+    JsonTextReader reader = in_array(R"([9223372036854775807, -9223372036854775808, "-9223372036854775808", 5])");
+    CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::max());
+    CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::min());
+    CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::min());
+    CHECK(reader.ReadAsInt64() == 5);
+
+    CHECK(error_of("9223372036854775808", read_int64) ==
+          "JSON integer 9223372036854775808 is too large or small for an Int64. Path '', line 1, position 19.");
+    CHECK(error_of("2.5", read_int64) == "Input string '2.5' is not a valid integer. Path '', line 1, position 3.");
+    CHECK(error_of(R"("9223372036854775808")", read_int64) ==
+          "Could not convert string to integer: 9223372036854775808. Path '', line 1, position 21.");
 }

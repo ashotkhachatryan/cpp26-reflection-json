@@ -270,8 +270,17 @@ bool JsonTextReader::parse_value() {
         case '7':
         case '8':
         case '9': parse_number(); return true;
-        case 't': parse_literal("true", JsonToken::Boolean, true, "Error parsing boolean value."); return true;
-        case 'f': parse_literal("false", JsonToken::Boolean, false, "Error parsing boolean value."); return true;
+        case 't':
+        case 'f':
+            if (reading_integer()) {
+                throw_unexpected_character_in_typed_read();
+            }
+            if (c == 't') {
+                parse_literal("true", JsonToken::Boolean, true, "Error parsing boolean value.");
+            } else {
+                parse_literal("false", JsonToken::Boolean, false, "Error parsing boolean value.");
+            }
+            return true;
         case 'n':
             if (pos_ + 1 >= text_.size()) {
                 ++pos_;
@@ -311,6 +320,19 @@ bool JsonTextReader::parse_value() {
         case '\t': ++pos_; break;
         case '\n': process_line_feed(); break;
         case '\r': process_carriage_return(); break;
+        case ',':
+            if (read_type_ != read_type::read) {
+                // An empty slot: it becomes an Undefined token and the comma
+                // is read again as the separator after it, so a typed read
+                // can go on after the error.
+                SetToken(JsonToken::Undefined);
+                ++pos_;
+                const JsonReaderException error =
+                    CreateException("Unexpected character encountered while parsing value: ,.");
+                --pos_;
+                throw error;
+            }
+            throw_unexpected_character(pos_);
         default:
             if (read_type_ != read_type::read) {
                 throw_unexpected_character_in_typed_read();
@@ -428,11 +450,16 @@ void JsonTextReader::parse_number() {
     const std::string_view number = text_.substr(start, pos_ - start);
     const number_kind kind = classify_number(number);
     if (kind == number_kind::invalid) {
-        throw_invalid_number(std::format("Input string '{}' is not a valid number.", number));
+        throw_invalid_number(
+            std::format("Input string '{}' is not a valid {}.", number, reading_integer() ? "integer" : "number"));
     }
 
     if (read_type_ == read_type::as_string) {
         SetToken(JsonToken::String, std::string(number));
+        return;
+    }
+    if (reading_integer()) {
+        parse_integer(number, kind == number_kind::floating);
         return;
     }
 
@@ -460,6 +487,21 @@ void JsonTextReader::parse_number() {
         throw_invalid_number(std::format("JSON integer {} is too large to parse.", number));
     }
     SetToken(JsonToken::Integer, BigInteger::Parse(number));
+}
+
+void JsonTextReader::parse_integer(std::string_view number, bool has_fraction_or_exponent) {
+    if (has_fraction_or_exponent) {
+        throw_invalid_number(std::format("Input string '{}' is not a valid integer.", number));
+    }
+    const bool int32 = read_type_ == read_type::as_int32;
+    std::int64_t value = 0;
+    const auto error = std::from_chars(number.data(), number.data() + number.size(), value).ec;
+    if (error != std::errc{} ||
+        (int32 && (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()))) {
+        throw_invalid_number(std::format("JSON integer {} is too large or small for an {}.", number,
+                                         int32 ? "Int32" : "Int64"));
+    }
+    SetToken(JsonToken::Integer, value);
 }
 
 void JsonTextReader::throw_invalid_number(std::string_view message) {
@@ -630,6 +672,18 @@ std::optional<bool> JsonTextReader::ReadAsBoolean() {
     read_type_ = read_type::as_boolean;
     const read_type_scope scope{read_type_};
     return JsonReader::ReadAsBoolean();
+}
+
+std::optional<int> JsonTextReader::ReadAsInt32() {
+    read_type_ = read_type::as_int32;
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsInt32();
+}
+
+std::optional<std::int64_t> JsonTextReader::ReadAsInt64() {
+    read_type_ = read_type::as_int64;
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsInt64();
 }
 
 bool JsonTextReader::is_separator(char c) const noexcept {

@@ -4,6 +4,7 @@
 #include <reflect_json/core/json_reader.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,6 +52,18 @@ public:
     /// does. An object or array throws, and so does a property name.
     std::optional<bool> ReadAsBoolean() override;
 
+    /// Reads the next value as a 32-bit integer. Unlike the generic
+    /// JsonReader::ReadAsInt32(), a number with a fraction or exponent throws
+    /// (`Input string '1.0' is not a valid integer.`), and so does one out of
+    /// range (`JSON integer ... is too large or small for an Int32.`); after
+    /// either error the token is Undefined and reading can go on. Strings
+    /// follow the generic rules.
+    std::optional<int> ReadAsInt32() override;
+
+    /// Reads the next value as a 64-bit integer, with the rules of
+    /// ReadAsInt32().
+    std::optional<std::int64_t> ReadAsInt64() override;
+
     /// Always true: the reader knows where it is in the text.
     [[nodiscard]] bool HasLineInfo() const noexcept override { return true; }
 
@@ -63,7 +76,11 @@ public:
 private:
     /// What the current read is for. Typed reads change how some values are
     /// parsed and where unexpected characters are reported.
-    enum class read_type { read, as_string, as_boolean };
+    enum class read_type { read, as_string, as_boolean, as_int32, as_int64 };
+
+    [[nodiscard]] bool reading_integer() const noexcept {
+        return read_type_ == read_type::as_int32 || read_type_ == read_type::as_int64;
+    }
 
     /// Sets the read type for one typed read and restores it afterwards.
     struct read_type_scope {
@@ -77,6 +94,7 @@ private:
     bool parse_post_value();
     void parse_string();
     void parse_number();
+    void parse_integer(std::string_view number, bool has_fraction_or_exponent);
     [[noreturn]] void throw_invalid_number(std::string_view message);
     std::string read_string(char quote);
     void read_escape(std::string& out);

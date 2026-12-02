@@ -1,6 +1,9 @@
 #include <reflect_json/core/json_reader.hpp>
 
+#include <charconv>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <format>
 #include <optional>
 #include <string>
@@ -80,6 +83,30 @@ bool is_zero(const TokenValue& value) {
                 return v == 0;
             } else {
                 return false;
+            }
+        },
+        value);
+}
+
+// The value of an Integer or Float token as an integer in [min, max]. Floats
+// round to the nearest integer, ties to even.
+std::optional<std::int64_t> integer_in_range(const TokenValue& value, std::int64_t min, std::int64_t max) {
+    return std::visit(
+        [&]<typename V>(const V& v) -> std::optional<std::int64_t> {
+            if constexpr (std::is_same_v<V, std::int64_t>) {
+                return v >= min && v <= max ? std::optional(v) : std::nullopt;
+            } else if constexpr (std::is_same_v<V, std::uint64_t>) {
+                return v <= static_cast<std::uint64_t>(max) ? std::optional(static_cast<std::int64_t>(v))
+                                                            : std::nullopt;
+            } else if constexpr (std::is_same_v<V, double>) {
+                const double rounded = std::nearbyint(v);
+                // max + 1 is a power of two, so it is exact as a double.
+                if (!(rounded >= static_cast<double>(min) && rounded < static_cast<double>(max) + 1.0)) {
+                    return std::nullopt;
+                }
+                return static_cast<std::int64_t>(rounded);
+            } else {
+                return std::nullopt; // a BigInteger is always outside 64 bits
             }
         },
         value);
@@ -175,6 +202,60 @@ std::optional<bool> JsonReader::read_boolean_string() {
         }
     }
     throw CreateException(std::format("Could not convert string to boolean: {}.", text));
+}
+
+std::optional<int> JsonReader::ReadAsInt32() {
+    const auto value = read_as_integer(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+    return value ? std::optional(static_cast<int>(*value)) : std::nullopt;
+}
+
+std::optional<std::int64_t> JsonReader::ReadAsInt64() {
+    return read_as_integer(std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max());
+}
+
+std::optional<std::int64_t> JsonReader::read_as_integer(std::int64_t min, std::int64_t max) {
+    const JsonToken token = ReadContentToken();
+    switch (token) {
+    case JsonToken::None:
+    case JsonToken::Null:
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
+    case JsonToken::String: return read_integer_string(min, max);
+    case JsonToken::Integer:
+    case JsonToken::Float: {
+        const auto value = integer_in_range(value_, min, max);
+        if (!value) {
+            throw CreateException(std::format("Could not convert to integer: {}.", *primitive_text(value_)));
+        }
+        SetToken(JsonToken::Integer, *value, false);
+        return value;
+    }
+    default:
+        throw CreateException(std::format("Error reading integer. Unexpected token: {}.", token));
+    }
+}
+
+std::optional<std::int64_t> JsonReader::read_integer_string(std::int64_t min, std::int64_t max) {
+    const std::string text = std::get<std::string>(value_);
+    if (text.empty()) {
+        SetToken(JsonToken::Null, {}, false);
+        return std::nullopt;
+    }
+    std::string_view digits = trim(text);
+    if (digits.starts_with('+')) {
+        digits.remove_prefix(1);
+        if (digits.starts_with('-')) {
+            digits = {}; // only one sign
+        }
+    }
+    std::int64_t value = 0;
+    const char* const last = digits.data() + digits.size();
+    const auto [end, error] = std::from_chars(digits.data(), last, value);
+    if (digits.empty() || error != std::errc{} || end != last || value < min || value > max) {
+        throw CreateException(std::format("Could not convert string to integer: {}.", text));
+    }
+    SetToken(JsonToken::Integer, value, false);
+    return value;
 }
 
 const std::type_info& JsonReader::ValueType() const noexcept {
