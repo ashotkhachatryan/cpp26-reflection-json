@@ -97,6 +97,22 @@ void JsonWriter::WriteValue(std::int64_t) { InternalWriteValue(JsonToken::Intege
 void JsonWriter::WriteValue(std::uint64_t) { InternalWriteValue(JsonToken::Integer); }
 void JsonWriter::WriteValue(float) { InternalWriteValue(JsonToken::Float); }
 void JsonWriter::WriteValue(double) { InternalWriteValue(JsonToken::Float); }
+void JsonWriter::WriteValue(std::optional<double> value) {
+    if (value) {
+        WriteValue(*value);
+    } else {
+        WriteNull();
+    }
+}
+
+void JsonWriter::WriteValue(std::optional<float> value) {
+    if (value) {
+        WriteValue(*value);
+    } else {
+        WriteNull();
+    }
+}
+
 void JsonWriter::WriteValue(std::string_view) { InternalWriteValue(JsonToken::String); }
 void JsonWriter::WriteValue(const BigInteger&) { InternalWriteValue(JsonToken::Integer); }
 void JsonWriter::WriteValue(std::span<const std::uint8_t>) { InternalWriteValue(JsonToken::Bytes); }

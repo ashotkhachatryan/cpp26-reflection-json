@@ -566,3 +566,15 @@ TEST_CASE("WriteToken from a reader that ends early throws", "[json_writer][writ
     RecordingWriter writer;
     CHECK_THROWS_WITH(writer.WriteToken(reader), "Unexpected end when reading token. Path ''.");
 }
+
+TEST_CASE("optional floating-point values", "[json_writer][write_value]") {
+    RecordingWriter writer;
+    writer.WriteStartArray();
+    writer.WriteValue(std::optional<double>(2.5));
+    writer.WriteValue(std::optional<double>());
+    writer.WriteValue(std::optional<float>(1.5f));
+    writer.WriteValue(std::optional<float>());
+    writer.WriteEndArray();
+    CHECK(writer.log == std::vector<std::string>{"[", "double 2.5", ",", "null", ",", "float 1.5", ",", "null",
+                                                 "EndArray"});
+}

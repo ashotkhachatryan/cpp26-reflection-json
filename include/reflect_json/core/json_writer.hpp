@@ -24,6 +24,13 @@ enum class Formatting {
     Indented = 1, ///< Each item on its own line, indented by depth.
 };
 
+/// How a writer writes NaN and the infinities.
+enum class FloatFormatHandling {
+    String = 0,       ///< As strings: `"NaN"`, `"Infinity"`, `"-Infinity"`.
+    Symbol = 1,       ///< As bare symbols: `NaN`, `Infinity`, `-Infinity` (not valid JSON).
+    DefaultValue = 2, ///< As `0.0`, or as `null` when written from an optional.
+};
+
 /// What a writer can write next.
 enum class WriteState {
     Error = 0,       ///< An error happened; nothing more can be written.
@@ -136,6 +143,12 @@ public:
         }
     }
 
+    /// Writes the value, or null when there is none. For a NaN or infinity
+    /// with FloatFormatHandling::DefaultValue, a text writer writes null.
+    virtual void WriteValue(std::optional<double> value);
+    /// As the std::optional<double> overload, for a float.
+    virtual void WriteValue(std::optional<float> value);
+
     /// Writes the value, or null when there is none.
     template <typename T>
     void WriteValue(const std::optional<T>& value) {
@@ -170,6 +183,13 @@ public:
     /// How the output is laid out. The default is Formatting::None.
     [[nodiscard]] reflect_json::Formatting Formatting() const noexcept { return formatting_; }
     void Formatting(reflect_json::Formatting value) noexcept { formatting_ = value; }
+
+    /// How NaN and the infinities are written. The default is
+    /// FloatFormatHandling::String.
+    [[nodiscard]] reflect_json::FloatFormatHandling FloatFormatHandling() const noexcept {
+        return float_format_handling_;
+    }
+    void FloatFormatHandling(reflect_json::FloatFormatHandling value) noexcept { float_format_handling_ = value; }
 
     /// Whether Close() ends the open containers. The default is true.
     [[nodiscard]] bool AutoCompleteOnClose() const noexcept { return auto_complete_on_close_; }
@@ -213,6 +233,7 @@ private:
     detail::json_position current_position_;
     state current_state_ = state::start;
     reflect_json::Formatting formatting_ = reflect_json::Formatting::None;
+    reflect_json::FloatFormatHandling float_format_handling_ = reflect_json::FloatFormatHandling::String;
     bool auto_complete_on_close_ = true;
 };
 

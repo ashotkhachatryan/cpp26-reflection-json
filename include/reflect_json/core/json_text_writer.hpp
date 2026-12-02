@@ -54,6 +54,10 @@ public:
     void WriteValue(char value) override;
     void WriteValue(std::int64_t value) override;
     void WriteValue(std::uint64_t value) override;
+    void WriteValue(float value) override;
+    void WriteValue(double value) override;
+    void WriteValue(std::optional<double> value) override;
+    void WriteValue(std::optional<float> value) override;
     void WriteValue(std::string_view value) override;
     void WriteValue(const BigInteger& value) override;
     void WriteValue(std::span<const std::uint8_t> value) override;
@@ -84,6 +88,9 @@ private:
     void write(std::string_view text);
     void write(char c);
     void write_escaped(std::string_view text);
+    /// Writes a number's text, or NaN or an infinity as FloatFormatHandling
+    /// says; `nullable` writes null in place of the default value.
+    void write_float(bool finite, const std::string& text, bool nullable);
 
     std::string* string_ = nullptr;
     std::ostream* stream_ = nullptr;

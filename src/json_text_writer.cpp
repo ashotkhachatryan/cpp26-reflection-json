@@ -1,11 +1,13 @@
 #include <reflect_json/core/json_text_writer.hpp>
 
 #include "base64.hpp"
+#include "float_format.hpp"
 #include "utf8.hpp"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <exception>
 #include <ostream>
 #include <stdexcept>
@@ -163,6 +165,46 @@ void JsonTextWriter::WriteValue(std::uint64_t value) {
     std::array<char, 24> buffer{};
     const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
     write(std::string_view(buffer.data(), result.ptr));
+}
+
+void JsonTextWriter::WriteValue(float value) {
+    JsonWriter::WriteValue(value);
+    write_float(std::isfinite(value), detail::format_single(value), false);
+}
+
+void JsonTextWriter::WriteValue(double value) {
+    JsonWriter::WriteValue(value);
+    write_float(std::isfinite(value), detail::format_double(value), false);
+}
+
+void JsonTextWriter::WriteValue(std::optional<double> value) {
+    if (!value) {
+        WriteNull();
+        return;
+    }
+    JsonWriter::WriteValue(*value);
+    write_float(std::isfinite(*value), detail::format_double(*value), true);
+}
+
+void JsonTextWriter::WriteValue(std::optional<float> value) {
+    if (!value) {
+        WriteNull();
+        return;
+    }
+    JsonWriter::WriteValue(*value);
+    write_float(std::isfinite(*value), detail::format_single(*value), true);
+}
+
+void JsonTextWriter::write_float(bool finite, const std::string& text, bool nullable) {
+    if (finite || FloatFormatHandling() == reflect_json::FloatFormatHandling::Symbol) {
+        write(text);
+    } else if (FloatFormatHandling() == reflect_json::FloatFormatHandling::DefaultValue) {
+        write(nullable ? "null" : "0.0");
+    } else {
+        write(quote_char);
+        write(text);
+        write(quote_char);
+    }
 }
 
 void JsonTextWriter::WriteValue(std::string_view value) {
