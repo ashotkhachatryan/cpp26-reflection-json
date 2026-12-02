@@ -28,6 +28,7 @@ add_library(reflect_json_core
   src/json_text_writer.cpp
   src/json_writer.cpp
   src/jtoken.cpp
+  src/jtoken_convert.cpp
   src/jtoken_load.cpp
   src/jtoken_write.cpp)
 add_library(reflect_json::core ALIAS reflect_json_core)

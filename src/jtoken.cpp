@@ -343,20 +343,6 @@ void JProperty::validate(const JToken& item) const {
     }
 }
 
-// JArray
-
-JToken& JArray::operator[](std::size_t index) {
-    if (index >= Count()) {
-        throw std::out_of_range("Index " + std::to_string(index) + " is out of range for a JArray of " +
-                                std::to_string(Count()) + " items.");
-    }
-    return *children()[index];
-}
-
-const JToken& JArray::operator[](std::size_t index) const {
-    return const_cast<JArray&>(*this)[index];
-}
-
 // JObject
 
 JObject::JObject(const JObject& other) : JContainer(other) { rebuild_index(); }

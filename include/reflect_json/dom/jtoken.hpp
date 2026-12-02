@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <generator>
 #include <iterator>
+#include <limits>
+#include <optional>
 #include <memory>
 #include <ranges>
 #include <string>
@@ -77,10 +79,54 @@ struct JsonLoadSettings {
 };
 
 class JContainer;
+class JToken;
 
 namespace detail {
 class token_loader;
-}
+
+/// What Value<T>() turns a node into, through these conversions.
+template <typename T>
+struct token_conversion;
+
+/// The C++ name of a conversion target, for messages.
+template <typename T>
+inline constexpr const char* conversion_name = "value";
+template <> inline constexpr const char* conversion_name<bool> = "bool";
+template <> inline constexpr const char* conversion_name<char> = "char";
+template <> inline constexpr const char* conversion_name<signed char> = "signed char";
+template <> inline constexpr const char* conversion_name<unsigned char> = "unsigned char";
+template <> inline constexpr const char* conversion_name<short> = "short";
+template <> inline constexpr const char* conversion_name<unsigned short> = "unsigned short";
+template <> inline constexpr const char* conversion_name<int> = "int";
+template <> inline constexpr const char* conversion_name<unsigned int> = "unsigned int";
+template <> inline constexpr const char* conversion_name<long> = "long";
+template <> inline constexpr const char* conversion_name<unsigned long> = "unsigned long";
+template <> inline constexpr const char* conversion_name<long long> = "long long";
+template <> inline constexpr const char* conversion_name<unsigned long long> = "unsigned long long";
+template <> inline constexpr const char* conversion_name<float> = "float";
+template <> inline constexpr const char* conversion_name<double> = "double";
+
+// The conversions, on the node's value (a property's value for a
+// property). Each throws std::invalid_argument for a node that can't be
+// converted, and std::overflow_error for a number out of range.
+[[nodiscard]] bool token_to_bool(const JToken& token);
+[[nodiscard]] std::int64_t token_to_signed(const JToken& token, std::int64_t min, std::int64_t max,
+                                           const char* type);
+[[nodiscard]] std::uint64_t token_to_unsigned(const JToken& token, std::uint64_t max, const char* type);
+[[nodiscard]] double token_to_double(const JToken& token, const char* type);
+[[nodiscard]] char token_to_char(const JToken& token);
+[[nodiscard]] std::string token_to_string(const JToken& token);
+[[nodiscard]] BigInteger token_to_big_integer(const JToken& token);
+[[nodiscard]] std::vector<std::uint8_t> token_to_bytes(const JToken& token);
+/// Whether the node (or a property's value) is null or undefined.
+[[nodiscard]] bool token_is_null(const JToken& token) noexcept;
+
+template <typename T>
+concept token_convertible = requires(const JToken& token) {
+    { token_conversion<T>::from(token) } -> std::same_as<T>;
+};
+
+} // namespace detail
 
 /// Iterates over the children of a container as `Item&`.
 template <typename Item, typename Base>
@@ -166,6 +212,51 @@ public:
 
     /// The path from the root to this node, such as `items[2].name`.
     [[nodiscard]] std::string Path() const;
+
+    /// The value of an object's property. Throws std::out_of_range if
+    /// there is none, std::invalid_argument for an array, and
+    /// std::logic_error for other nodes.
+    [[nodiscard]] JToken& operator[](std::string_view key);
+    [[nodiscard]] const JToken& operator[](std::string_view key) const;
+    /// An array's item. Throws std::out_of_range past the end,
+    /// std::invalid_argument for an object, and std::logic_error for other
+    /// nodes.
+    [[nodiscard]] JToken& operator[](std::size_t index);
+    [[nodiscard]] const JToken& operator[](std::size_t index) const;
+
+    /// The node's value as a T: bool, a character, an integer, float or
+    /// double, std::string, BigInteger, bytes (std::vector<std::uint8_t>),
+    /// or std::optional of one of these, which is empty for null. For a
+    /// property, its value's.
+    ///
+    /// Numbers, booleans and numeric strings convert to numbers (doubles
+    /// round to the nearest integer, ties to even), any value converts to a
+    /// string, and base64 strings convert to bytes. Throws
+    /// std::invalid_argument when the node can't be converted,
+    /// std::overflow_error when the number doesn't fit.
+    template <detail::token_convertible T>
+    [[nodiscard]] T Value() const {
+        return detail::token_conversion<T>::from(*this);
+    }
+
+    /// The value of an object's property as a T, or a value-initialized T
+    /// (an empty optional) if there is no such property.
+    template <detail::token_convertible T>
+    [[nodiscard]] T Value(std::string_view key) const;
+
+    /// The same as Value<T>().
+    template <detail::token_convertible T>
+    [[nodiscard]] explicit operator T() const {
+        return Value<T>();
+    }
+
+    /// The children's values as T.
+    template <detail::token_convertible T>
+    [[nodiscard]] std::generator<T> Values() const {
+        for (const JToken& child : Children()) {
+            co_yield child.Value<T>();
+        }
+    }
 
     /// The children: a container's items, properties or value; nothing for
     /// a JValue.
@@ -319,6 +410,8 @@ public:
     /// The value held.
     [[nodiscard]] const JValueData& Value() const noexcept { return value_; }
 
+    using JToken::Value;
+
     /// Replaces the value, and the type with it.
     void Value(JValue value) {
         type_ = value.type_;
@@ -436,6 +529,8 @@ public:
     /// The property's name.
     [[nodiscard]] const std::string& Name() const noexcept { return name_; }
 
+    using JToken::Value;
+
     /// The property's value.
     [[nodiscard]] JToken& Value() noexcept { return *children().front(); }
     [[nodiscard]] const JToken& Value() const noexcept { return *children().front(); }
@@ -481,9 +576,7 @@ public:
     /// Parses JSON text holding an array.
     [[nodiscard]] static JArray Parse(std::string_view json, const JsonLoadSettings& settings = {});
 
-    /// The item at `index`. Throws std::out_of_range past the end.
-    [[nodiscard]] JToken& operator[](std::size_t index);
-    [[nodiscard]] const JToken& operator[](std::size_t index) const;
+    using JToken::operator[];
 
     /// Adds an item at the end: `item` itself when it is moved in and has
     /// no parent, otherwise a copy.
@@ -575,5 +668,76 @@ private:
 
     std::unordered_map<std::string, JProperty*, name_hash, std::equal_to<>> index_;
 };
+
+template <detail::token_convertible T>
+T JToken::Value(std::string_view key) const {
+    const JToken* value = nullptr;
+    if (Type() == JTokenType::Object) {
+        value = static_cast<const JObject&>(*this).GetValue(key);
+    } else {
+        value = &(*this)[key];
+    }
+    return value == nullptr ? T{} : value->Value<T>();
+}
+
+namespace detail {
+
+template <>
+struct token_conversion<bool> {
+    static bool from(const JToken& token) { return token_to_bool(token); }
+};
+
+template <>
+struct token_conversion<char> {
+    static char from(const JToken& token) { return token_to_char(token); }
+};
+
+template <std::integral T>
+    requires(!std::same_as<T, bool> && !std::same_as<T, char> && !std::same_as<T, wchar_t> &&
+             !std::same_as<T, char8_t> && !std::same_as<T, char16_t> && !std::same_as<T, char32_t>)
+struct token_conversion<T> {
+    static T from(const JToken& token) {
+        if constexpr (std::is_signed_v<T>) {
+            return static_cast<T>(
+                token_to_signed(token, std::numeric_limits<T>::min(), std::numeric_limits<T>::max(), conversion_name<T>));
+        } else {
+            return static_cast<T>(token_to_unsigned(token, std::numeric_limits<T>::max(), conversion_name<T>));
+        }
+    }
+};
+
+template <std::floating_point T>
+    requires(!std::same_as<T, long double>)
+struct token_conversion<T> {
+    static T from(const JToken& token) { return static_cast<T>(token_to_double(token, conversion_name<T>)); }
+};
+
+template <>
+struct token_conversion<std::string> {
+    static std::string from(const JToken& token) { return token_to_string(token); }
+};
+
+template <>
+struct token_conversion<BigInteger> {
+    static BigInteger from(const JToken& token) { return token_to_big_integer(token); }
+};
+
+template <>
+struct token_conversion<std::vector<std::uint8_t>> {
+    static std::vector<std::uint8_t> from(const JToken& token) { return token_to_bytes(token); }
+};
+
+template <typename T>
+    requires token_convertible<T>
+struct token_conversion<std::optional<T>> {
+    static std::optional<T> from(const JToken& token) {
+        if (token_is_null(token)) {
+            return std::nullopt;
+        }
+        return token_conversion<T>::from(token);
+    }
+};
+
+} // namespace detail
 
 } // namespace reflect_json
