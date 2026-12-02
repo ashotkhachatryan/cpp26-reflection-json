@@ -1,13 +1,19 @@
 // The abstract base class of every JSON writer.
 #pragma once
 
+#include <reflect_json/core/big_integer.hpp>
 #include <reflect_json/core/detail/json_position.hpp>
 #include <reflect_json/core/exceptions.hpp>
+#include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_token.hpp>
 
+#include <concepts>
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace reflect_json {
@@ -85,6 +91,71 @@ public:
     /// Writes `json` as it is, in place of a value: the state changes as if
     /// a value had been written.
     virtual void WriteRawValue(std::string_view json);
+
+    /// Writes a boolean value.
+    virtual void WriteValue(bool value);
+    /// Writes a single character as a string value.
+    virtual void WriteValue(char value);
+    /// Writes a signed integer value. Narrower signed types come here too.
+    virtual void WriteValue(std::int64_t value);
+    /// Writes an unsigned integer value. Narrower unsigned types come here too.
+    virtual void WriteValue(std::uint64_t value);
+    /// Writes a float value.
+    virtual void WriteValue(float value);
+    /// Writes a double value.
+    virtual void WriteValue(double value);
+    /// Writes a string value.
+    virtual void WriteValue(std::string_view value);
+    /// Writes an integer of any size.
+    virtual void WriteValue(const BigInteger& value);
+    /// Writes bytes, as base64 in JSON text.
+    virtual void WriteValue(std::span<const std::uint8_t> value);
+
+    /// Writes a C string value, or null for a null pointer.
+    void WriteValue(const char* value) {
+        if (value == nullptr) {
+            WriteNull();
+        } else {
+            WriteValue(std::string_view(value));
+        }
+    }
+
+    /// Writes an integer of any other width through the 64-bit overloads.
+    template <std::integral T>
+        requires(!std::same_as<T, bool> && !std::same_as<T, char> && !std::same_as<T, std::int64_t> &&
+                 !std::same_as<T, std::uint64_t>)
+    void WriteValue(T value) {
+        if constexpr (std::is_signed_v<T>) {
+            WriteValue(static_cast<std::int64_t>(value));
+        } else {
+            WriteValue(static_cast<std::uint64_t>(value));
+        }
+    }
+
+    /// Writes the value, or null when there is none.
+    template <typename T>
+    void WriteValue(const std::optional<T>& value) {
+        if (value) {
+            WriteValue(*value);
+        } else {
+            WriteNull();
+        }
+    }
+
+    /// Writes a token with its value, as a reader reports it: a string for
+    /// a property name, constructor name, comment or raw JSON; a number for
+    /// Integer and Float; and so on. An empty value writes null for String,
+    /// and nothing extra for tokens that have no value. A value that doesn't
+    /// fit the token throws std::invalid_argument. Date tokens are not
+    /// supported yet and throw std::invalid_argument.
+    void WriteToken(JsonToken token, const TokenValue& value);
+
+    /// Writes the reader's current token. With `writeChildren`, a start
+    /// token is written with everything up to its end, and the reader is
+    /// left on that end token. A reader before its first token is copied to
+    /// its end. Throws JsonWriterException if the reader ends inside the
+    /// token being copied.
+    void WriteToken(JsonReader& reader, bool writeChildren = true);
 
     /// What can be written next.
     [[nodiscard]] reflect_json::WriteState WriteState() const noexcept;

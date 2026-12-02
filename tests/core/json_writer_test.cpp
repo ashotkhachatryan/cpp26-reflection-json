@@ -1,11 +1,15 @@
 // M2.1: the abstract JsonWriter (state, path and structure).
 #include <reflect_json/core/exceptions.hpp>
+#include <reflect_json/core/json_text_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
+#include <cstdint>
+#include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -41,6 +45,56 @@ public:
     void WriteNull() override {
         JsonWriter::WriteNull();
         log.push_back("null");
+    }
+    void WriteUndefined() override {
+        JsonWriter::WriteUndefined();
+        log.push_back("undefined");
+    }
+    void WriteComment(std::optional<std::string_view> text) override {
+        JsonWriter::WriteComment(text);
+        log.push_back("/*" + std::string(text.value_or("")) + "*/");
+    }
+    void WriteRawValue(std::string_view json) override {
+        JsonWriter::WriteRawValue(json);
+        log.push_back("raw " + std::string(json));
+    }
+
+    using JsonWriter::WriteValue; // keep the other overloads visible
+    void WriteValue(bool value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back(value ? "true" : "false");
+    }
+    void WriteValue(char value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back("char " + std::string(1, value));
+    }
+    void WriteValue(std::int64_t value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back("int " + std::to_string(value));
+    }
+    void WriteValue(std::uint64_t value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back("uint " + std::to_string(value));
+    }
+    void WriteValue(float value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back(std::format("float {}", value));
+    }
+    void WriteValue(double value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back(std::format("double {}", value));
+    }
+    void WriteValue(std::string_view value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back("string " + std::string(value));
+    }
+    void WriteValue(const BigInteger& value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back("big " + value.ToString());
+    }
+    void WriteValue(std::span<const std::uint8_t> value) override {
+        JsonWriter::WriteValue(value);
+        log.push_back(std::format("bytes {}", value.size()));
     }
 
 protected:
@@ -290,7 +344,7 @@ TEST_CASE("comments don't count as values", "[json_writer]") {
     writer.WriteNull();
     writer.WriteEndArray();
     // No separator before a comment.
-    CHECK(writer.log == std::vector<std::string>{"[", "null", ",", "null", "EndArray"});
+    CHECK(writer.log == std::vector<std::string>{"[", "/*first*/", "null", "/**/", ",", "null", "EndArray"});
 
     RecordingWriter constructor;
     constructor.WriteStartConstructor("Date");
@@ -298,7 +352,7 @@ TEST_CASE("comments don't count as values", "[json_writer]") {
     constructor.WriteNull();
     // After a comment the constructor is no longer at its start, so a
     // separator is written.
-    CHECK(constructor.log == std::vector<std::string>{"new Date", ",", "null"});
+    CHECK(constructor.log == std::vector<std::string>{"new Date", "/*x*/", ",", "null"});
 
     RecordingWriter closed;
     closed.Close();
@@ -314,7 +368,7 @@ TEST_CASE("a raw value counts as a value", "[json_writer]") {
     writer.WriteRaw("/* anything */");
     CHECK(writer.WriteState() == WriteState::Array);
     CHECK(writer.Path() == "[1]");
-    CHECK(writer.log == std::vector<std::string>{"[", ","});
+    CHECK(writer.log == std::vector<std::string>{"[", "raw 1", ",", "raw 2"});
 
     RecordingWriter object;
     object.WriteStartObject();
@@ -358,4 +412,157 @@ TEST_CASE("the base class hooks write nothing", "[json_writer]") {
     writer.WriteEndObject();
     writer.Flush();
     CHECK(writer.WriteState() == WriteState::Start);
+}
+
+TEST_CASE("WriteValue picks the overload for each type", "[json_writer][write_value]") {
+    RecordingWriter writer;
+    writer.WriteStartArray();
+    writer.WriteValue(true);
+    writer.WriteValue('c');
+    writer.WriteValue(static_cast<signed char>(-1));
+    writer.WriteValue(static_cast<unsigned char>(200));
+    writer.WriteValue(static_cast<short>(-300));
+    writer.WriteValue(static_cast<unsigned short>(60000));
+    writer.WriteValue(5);
+    writer.WriteValue(5u);
+    writer.WriteValue(-6L);
+    writer.WriteValue(6UL);
+    writer.WriteValue(-7LL);
+    writer.WriteValue(18446744073709551615ULL);
+    writer.WriteValue(1.5f);
+    writer.WriteValue(2.5);
+    writer.WriteValue("text");
+    writer.WriteValue(std::string("owned"));
+    writer.WriteValue(BigInteger::Parse("123456789012345678901234567890"));
+    writer.WriteValue(std::vector<std::uint8_t>{1, 2, 3});
+    writer.WriteEndArray();
+    CHECK(writer.log == std::vector<std::string>{
+                            "[", "true", ",", "char c", ",", "int -1", ",", "uint 200", ",", "int -300", ",",
+                            "uint 60000", ",", "int 5", ",", "uint 5", ",", "int -6", ",", "uint 6", ",", "int -7",
+                            ",", "uint 18446744073709551615", ",", "float 1.5", ",", "double 2.5", ",",
+                            "string text", ",", "string owned", ",", "big 123456789012345678901234567890", ",",
+                            "bytes 3", "EndArray"});
+    CHECK(writer.Path() == "");
+}
+
+TEST_CASE("WriteValue writes null for an empty optional or a null pointer", "[json_writer][write_value]") {
+    RecordingWriter writer;
+    writer.WriteStartArray();
+    writer.WriteValue(std::optional<int>());
+    writer.WriteValue(std::optional<int>(3));
+    writer.WriteValue(std::optional<std::string>());
+    writer.WriteValue(static_cast<const char*>(nullptr));
+    writer.WriteEndArray();
+    CHECK(writer.log == std::vector<std::string>{"[", "null", ",", "int 3", ",", "null", ",", "null", "EndArray"});
+}
+
+TEST_CASE("each value counts toward the path", "[json_writer][write_value]") {
+    RecordingWriter writer;
+    writer.WriteStartArray();
+    writer.WriteValue(1);
+    CHECK(writer.Path() == "[0]");
+    writer.WriteValue("x");
+    CHECK(writer.Path() == "[1]");
+    writer.WriteStartObject();
+    CHECK_THROWS_WITH(writer.WriteValue(1),
+                      "Token Integer in state ObjectStart would result in an invalid JSON object. Path '[2]'.");
+}
+
+TEST_CASE("WriteToken writes a token and its value", "[json_writer][write_token]") {
+    RecordingWriter writer;
+    writer.WriteToken(JsonToken::None, {});
+    writer.WriteToken(JsonToken::StartArray, {});
+    writer.WriteToken(JsonToken::StartConstructor, std::string("Date"));
+    writer.WriteToken(JsonToken::EndConstructor, {});
+    writer.WriteToken(JsonToken::StartObject, {});
+    writer.WriteToken(JsonToken::PropertyName, std::string("a"));
+    writer.WriteToken(JsonToken::Integer, std::int64_t{1});
+    writer.WriteToken(JsonToken::PropertyName, std::string("b"));
+    writer.WriteToken(JsonToken::Integer, std::uint64_t{2});
+    writer.WriteToken(JsonToken::PropertyName, std::string("c"));
+    writer.WriteToken(JsonToken::Integer, BigInteger::Parse("-99999999999999999999"));
+    writer.WriteToken(JsonToken::EndObject, {});
+    writer.WriteToken(JsonToken::Comment, std::string("note"));
+    writer.WriteToken(JsonToken::Comment, {});
+    writer.WriteToken(JsonToken::Float, 1.25);
+    writer.WriteToken(JsonToken::Float, std::int64_t{3});
+    writer.WriteToken(JsonToken::String, std::string("s"));
+    writer.WriteToken(JsonToken::String, {});
+    writer.WriteToken(JsonToken::Boolean, false);
+    writer.WriteToken(JsonToken::Null, {});
+    writer.WriteToken(JsonToken::Undefined, {});
+    writer.WriteToken(JsonToken::Raw, std::string("[0]"));
+    writer.WriteToken(JsonToken::Bytes, std::vector<std::uint8_t>{9});
+    writer.WriteToken(JsonToken::EndArray, {});
+    CHECK(writer.log == std::vector<std::string>{
+                            "[", "new Date", "EndConstructor", ",", "{", "name a", "int 1", ",", "name b", "uint 2",
+                            ",", "name c", "big -99999999999999999999", "EndObject", "/*note*/", "/**/", ",",
+                            "double 1.25", ",", "double 3", ",", "string s", ",", "null", ",", "false", ",", "null",
+                            ",", "undefined", ",", "raw [0]", ",", "bytes 1", "EndArray"});
+}
+
+TEST_CASE("WriteToken checks that the value fits the token", "[json_writer][write_token]") {
+    RecordingWriter writer;
+    CHECK_THROWS_AS(writer.WriteToken(JsonToken::PropertyName, {}), std::invalid_argument);
+    CHECK_THROWS_AS(writer.WriteToken(JsonToken::StartConstructor, std::int64_t{1}), std::invalid_argument);
+    CHECK_THROWS_AS(writer.WriteToken(JsonToken::Integer, std::string("1")), std::invalid_argument);
+    CHECK_THROWS_AS(writer.WriteToken(JsonToken::Float, std::string("1")), std::invalid_argument);
+    CHECK_THROWS_AS(writer.WriteToken(JsonToken::Boolean, {}), std::invalid_argument);
+    CHECK_THROWS_AS(writer.WriteToken(JsonToken::Bytes, {}), std::invalid_argument);
+    CHECK_THROWS_AS(writer.WriteToken(JsonToken::Date, {}), std::invalid_argument);
+    CHECK_THROWS_AS(writer.WriteToken(static_cast<JsonToken>(99), {}), std::invalid_argument);
+}
+
+TEST_CASE("WriteToken copies a reader's current token with its children", "[json_writer][write_token]") {
+    JsonTextReader reader(R"({"a":[1,{"b":null}],"c":"d"})");
+    REQUIRE(reader.Read());
+    REQUIRE(reader.Read());
+    REQUIRE(reader.Read()); // the array
+    RecordingWriter writer;
+    writer.WriteToken(reader);
+    CHECK(writer.log == std::vector<std::string>{"[", "int 1", ",", "{", "name b", "null", "EndObject", "EndArray"});
+    // The reader is left on the array's end.
+    CHECK(reader.TokenType() == JsonToken::EndArray);
+    CHECK(reader.Path() == "a");
+}
+
+TEST_CASE("WriteToken from a reader before its first Read copies the whole document", "[json_writer][write_token]") {
+    JsonTextReader reader(R"({"a":[true]})");
+    RecordingWriter writer;
+    writer.WriteToken(reader);
+    CHECK(writer.log == std::vector<std::string>{"{", "name a", "[", "true", "EndArray", "EndObject"});
+}
+
+TEST_CASE("WriteToken without children copies one token", "[json_writer][write_token]") {
+    JsonTextReader reader(R"([1,2])");
+    REQUIRE(reader.Read());
+    RecordingWriter writer;
+    writer.WriteToken(reader, false);
+    CHECK(writer.log == std::vector<std::string>{"["});
+    CHECK(reader.TokenType() == JsonToken::StartArray);
+
+    // A property name is copied alone; its value is the next token.
+    JsonTextReader object(R"({"a":{"b":1},"c":2})");
+    REQUIRE(object.Read());
+    REQUIRE(object.Read());
+    RecordingWriter property;
+    property.WriteStartObject();
+    property.WriteToken(object);
+    CHECK(property.log == std::vector<std::string>{"{", "name a"});
+    CHECK(object.TokenType() == JsonToken::PropertyName);
+}
+
+TEST_CASE("WriteToken from a reader that ends early throws", "[json_writer][write_token]") {
+    struct ShortReader : JsonReader {
+        int count = 0;
+        bool Read() override {
+            if (count++ == 0) {
+                SetToken(JsonToken::StartArray);
+                return true;
+            }
+            return false;
+        }
+    } reader;
+    RecordingWriter writer;
+    CHECK_THROWS_WITH(writer.WriteToken(reader), "Unexpected end when reading token. Path ''.");
 }

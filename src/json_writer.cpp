@@ -1,6 +1,8 @@
 #include <reflect_json/core/json_writer.hpp>
 
 #include <format>
+#include <stdexcept>
+#include <variant>
 
 namespace reflect_json {
 
@@ -14,6 +16,40 @@ JsonToken close_token(container_type type) noexcept {
     case container_type::array: return JsonToken::EndArray;
     default: return JsonToken::EndConstructor;
     }
+}
+
+bool is_start_token(JsonToken token) noexcept {
+    return token == JsonToken::StartObject || token == JsonToken::StartArray || token == JsonToken::StartConstructor;
+}
+
+bool is_end_token(JsonToken token) noexcept {
+    return token == JsonToken::EndObject || token == JsonToken::EndArray || token == JsonToken::EndConstructor;
+}
+
+// The value of `value` as T, or std::invalid_argument naming the token.
+template <typename T>
+const T& value_as(const TokenValue& value, JsonToken token) {
+    if (const T* held = std::get_if<T>(&value)) {
+        return *held;
+    }
+    throw std::invalid_argument(std::format("The value doesn't fit a {} token.", token));
+}
+
+// The depth just outside the token the reader is on; -1 before its first token.
+int initial_depth(const JsonReader& reader) {
+    const JsonToken type = reader.TokenType();
+    if (type == JsonToken::None) {
+        return -1;
+    }
+    return is_start_token(type) ? reader.Depth() : reader.Depth() + 1;
+}
+
+int final_depth(const JsonReader& reader) {
+    const JsonToken type = reader.TokenType();
+    if (type == JsonToken::None) {
+        return -1;
+    }
+    return is_end_token(type) ? reader.Depth() - 1 : reader.Depth();
 }
 
 } // namespace
@@ -48,6 +84,90 @@ void JsonWriter::WriteNull() { InternalWriteValue(JsonToken::Null); }
 void JsonWriter::WriteUndefined() { InternalWriteValue(JsonToken::Undefined); }
 void JsonWriter::WriteComment(std::optional<std::string_view>) { auto_complete(JsonToken::Comment); }
 void JsonWriter::WriteRaw(std::string_view) {}
+
+void JsonWriter::WriteValue(bool) { InternalWriteValue(JsonToken::Boolean); }
+void JsonWriter::WriteValue(char) { InternalWriteValue(JsonToken::String); }
+void JsonWriter::WriteValue(std::int64_t) { InternalWriteValue(JsonToken::Integer); }
+void JsonWriter::WriteValue(std::uint64_t) { InternalWriteValue(JsonToken::Integer); }
+void JsonWriter::WriteValue(float) { InternalWriteValue(JsonToken::Float); }
+void JsonWriter::WriteValue(double) { InternalWriteValue(JsonToken::Float); }
+void JsonWriter::WriteValue(std::string_view) { InternalWriteValue(JsonToken::String); }
+void JsonWriter::WriteValue(const BigInteger&) { InternalWriteValue(JsonToken::Integer); }
+void JsonWriter::WriteValue(std::span<const std::uint8_t>) { InternalWriteValue(JsonToken::Bytes); }
+
+void JsonWriter::WriteToken(JsonToken token, const TokenValue& value) {
+    switch (token) {
+    case JsonToken::None: break;
+    case JsonToken::StartObject: WriteStartObject(); break;
+    case JsonToken::StartArray: WriteStartArray(); break;
+    case JsonToken::StartConstructor: WriteStartConstructor(value_as<std::string>(value, token)); break;
+    case JsonToken::PropertyName: WritePropertyName(value_as<std::string>(value, token)); break;
+    case JsonToken::Comment:
+        if (std::holds_alternative<std::monostate>(value)) {
+            WriteComment(std::nullopt);
+        } else {
+            WriteComment(value_as<std::string>(value, token));
+        }
+        break;
+    case JsonToken::Integer:
+        if (const auto* big = std::get_if<BigInteger>(&value)) {
+            WriteValue(*big);
+        } else if (const auto* u = std::get_if<std::uint64_t>(&value)) {
+            WriteValue(*u);
+        } else {
+            WriteValue(value_as<std::int64_t>(value, token));
+        }
+        break;
+    case JsonToken::Float:
+        if (const auto* i = std::get_if<std::int64_t>(&value)) {
+            WriteValue(static_cast<double>(*i));
+        } else if (const auto* u = std::get_if<std::uint64_t>(&value)) {
+            WriteValue(static_cast<double>(*u));
+        } else {
+            WriteValue(value_as<double>(value, token));
+        }
+        break;
+    case JsonToken::String:
+        if (std::holds_alternative<std::monostate>(value)) {
+            WriteNull();
+        } else {
+            WriteValue(std::string_view(value_as<std::string>(value, token)));
+        }
+        break;
+    case JsonToken::Boolean: WriteValue(value_as<bool>(value, token)); break;
+    case JsonToken::Null: WriteNull(); break;
+    case JsonToken::Undefined: WriteUndefined(); break;
+    case JsonToken::EndObject: WriteEndObject(); break;
+    case JsonToken::EndArray: WriteEndArray(); break;
+    case JsonToken::EndConstructor: WriteEndConstructor(); break;
+    case JsonToken::Raw:
+        if (std::holds_alternative<std::monostate>(value)) {
+            WriteRawValue({});
+        } else {
+            WriteRawValue(value_as<std::string>(value, token));
+        }
+        break;
+    case JsonToken::Bytes:
+        WriteValue(std::span<const std::uint8_t>(value_as<std::vector<std::uint8_t>>(value, token)));
+        break;
+    case JsonToken::Date: throw std::invalid_argument("Date tokens are not supported yet.");
+    default: throw std::invalid_argument("Unexpected token type.");
+    }
+}
+
+void JsonWriter::WriteToken(JsonReader& reader, bool writeChildren) {
+    const int initial = initial_depth(reader);
+    do {
+        WriteToken(reader.TokenType(), reader.Value());
+        // Stop at the end of the token being copied.
+    } while (initial - 1 < reader.Depth() - (is_end_token(reader.TokenType()) ? 1 : 0) && writeChildren &&
+             reader.Read());
+
+    const int final = final_depth(reader);
+    if (initial < final || (writeChildren && initial == final && is_start_token(reader.TokenType()))) {
+        throw create_exception("Unexpected end when reading token.");
+    }
+}
 
 void JsonWriter::WriteRawValue(std::string_view json) {
     // The state changes as for a value; Undefined stands for any value.
