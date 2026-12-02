@@ -1,6 +1,8 @@
 add_executable(reflect_json_tests
   smoke_test.cpp
   core/exceptions_test.cpp
+  core/json_position_test.cpp
+  core/json_reader_test.cpp
   core/json_token_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE
   reflect_json::core reflect_json_warnings Catch2::Catch2WithMain)

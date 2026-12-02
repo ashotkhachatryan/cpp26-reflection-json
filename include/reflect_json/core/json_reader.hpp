@@ -1,0 +1,144 @@
+// The abstract base class of every JSON reader.
+#pragma once
+
+#include <reflect_json/core/detail/json_position.hpp>
+#include <reflect_json/core/exceptions.hpp>
+#include <reflect_json/core/json_token.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <typeinfo>
+#include <variant>
+#include <vector>
+
+namespace reflect_json {
+
+/// The value of the current token, Newtonsoft's `object Value`.
+///
+/// - no value (`std::monostate`): structural tokens, `Null`, `Undefined`;
+/// - `bool`: `Boolean`;
+/// - `std::int64_t`, or `std::uint64_t` above `INT64_MAX`: `Integer`;
+/// - `double`: `Float`;
+/// - `std::string` (UTF-8): `String`, `PropertyName`, `Comment`, `Raw`, and the
+///   name of a `StartConstructor`;
+/// - `std::vector<std::uint8_t>`: `Bytes`.
+///
+/// Dates, exact decimals and big integers are added by later steps.
+using TokenValue = std::variant<std::monostate, bool, std::int64_t, std::uint64_t, double,
+                                std::string, std::vector<std::uint8_t>>;
+
+/// Reads JSON one token at a time, forward only.
+///
+/// Subclasses implement `Read()` and report each token with `SetToken()`; this
+/// class keeps track of depth, path and state, and checks that containers are
+/// closed by the matching token.
+class JsonReader {
+public:
+    /// Where the reader is in the JSON. Newtonsoft's `JsonReader.State`.
+    enum class State {
+        Start,            ///< Before the first token, or between values with SupportMultipleContent.
+        Complete,         ///< Reading has finished.
+        Property,         ///< After a property name.
+        ObjectStart,      ///< After `{`.
+        Object,           ///< Inside an object.
+        ArrayStart,       ///< After `[`.
+        Array,            ///< Inside an array.
+        Closed,           ///< Close() has been called.
+        PostValue,        ///< After a value inside a container.
+        ConstructorStart, ///< After the start of a constructor.
+        Constructor,      ///< Inside a constructor.
+        Error,            ///< An error stopped the reader.
+        Finished,         ///< The root value has been read.
+    };
+
+    virtual ~JsonReader() = default;
+
+    /// Reads the next token. Returns false when there are no more tokens.
+    virtual bool Read() = 0;
+
+    /// Changes the state to Closed and clears the current token.
+    virtual void Close();
+
+    /// The type of the current token.
+    [[nodiscard]] JsonToken TokenType() const noexcept { return token_type_; }
+
+    /// The value of the current token; see TokenValue.
+    [[nodiscard]] const TokenValue& Value() const noexcept { return value_; }
+
+    /// The type held by Value(), or `typeid(void)` when there is no value.
+    [[nodiscard]] const std::type_info& ValueType() const noexcept;
+
+    /// How deeply nested the current token is. A container's start and end
+    /// tokens have the depth of the container itself; its items are one deeper.
+    [[nodiscard]] int Depth() const noexcept;
+
+    /// The path of the current token, such as `items[2].name`.
+    [[nodiscard]] std::string Path() const;
+
+    /// The most nested containers allowed before Read() throws a
+    /// JsonReaderException, or no limit. The default is 64.
+    [[nodiscard]] std::optional<int> MaxDepth() const noexcept { return max_depth_; }
+
+    /// Sets MaxDepth. Throws `std::invalid_argument` if the value is not positive.
+    void MaxDepth(std::optional<int> value);
+
+    /// Whether several JSON values may follow each other in the input.
+    [[nodiscard]] bool SupportMultipleContent() const noexcept { return support_multiple_content_; }
+
+    /// Sets SupportMultipleContent.
+    void SupportMultipleContent(bool value) noexcept { support_multiple_content_ = value; }
+
+    /// Whether LineNumber() and LinePosition() are available.
+    [[nodiscard]] virtual bool HasLineInfo() const noexcept { return false; }
+
+    /// The current 1-based line, or 0 if unknown.
+    [[nodiscard]] virtual int LineNumber() const noexcept { return 0; }
+
+    /// The current 1-based position on the line, or 0 if unknown.
+    [[nodiscard]] virtual int LinePosition() const noexcept { return 0; }
+
+protected:
+    JsonReader() = default;
+    JsonReader(const JsonReader&) = default;
+    JsonReader(JsonReader&&) = default;
+    JsonReader& operator=(const JsonReader&) = default;
+    JsonReader& operator=(JsonReader&&) = default;
+
+    /// The reader's current state.
+    [[nodiscard]] State CurrentState() const noexcept { return current_state_; }
+
+    /// Sets the current token and value and updates depth, path and state.
+    ///
+    /// A `PropertyName` value must be a `std::string`. When `updateIndex` is
+    /// false, a value doesn't advance the index of its array.
+    /// Throws JsonReaderException for an end token that doesn't match its
+    /// container, or when a container start exceeds MaxDepth.
+    void SetToken(JsonToken newToken, TokenValue value = {}, bool updateIndex = true);
+
+    /// Sets the state from the container the reader is in.
+    void SetStateBasedOnCurrent() noexcept;
+
+    /// A JsonReaderException for this reader's path and line information.
+    [[nodiscard]] JsonReaderException CreateException(std::string_view message) const;
+
+private:
+    void push(detail::container_type type);
+    detail::container_type pop();
+    void validate_end(JsonToken endToken);
+    void set_post_value_state(bool updateIndex);
+    void update_scope_with_finished_value() noexcept;
+    void set_finished() noexcept;
+
+    JsonToken token_type_ = JsonToken::None;
+    TokenValue value_;
+    State current_state_ = State::Start;
+    detail::json_position current_position_;
+    std::vector<detail::json_position> stack_;
+    std::optional<int> max_depth_ = 64;
+    bool has_exceeded_max_depth_ = false;
+    bool support_multiple_content_ = false;
+};
+
+} // namespace reflect_json

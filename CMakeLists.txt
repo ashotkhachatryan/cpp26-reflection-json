@@ -20,7 +20,9 @@ endif()
 # reflect_json_core: the compiled token layer (reader, writer, DOM). It must
 # not include <meta>, so it builds fast and with other compilers (D3, D10).
 add_library(reflect_json_core
-  src/exceptions.cpp)
+  src/exceptions.cpp
+  src/json_position.cpp
+  src/json_reader.cpp)
 add_library(reflect_json::core ALIAS reflect_json_core)
 target_include_directories(reflect_json_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
