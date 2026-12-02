@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -157,4 +158,77 @@ TEST_CASE("EnumMember names without a converter", "[string_enum]") {
     CHECK(JsonConvert::SerializeObject(std::map<Permissions, int>{{static_cast<Permissions>(5), 1}}) ==
           R"({"Read, Execute":1})");
     CHECK(JsonConvert::DeserializeObject<std::map<Size, int>>(R"({"xl":1})").at(Size::ExtraLarge) == 1);
+}
+
+namespace {
+
+enum class Level : std::int8_t { Low = -1, Mid = 0, High = 1 };
+enum class Big : std::uint64_t { Huge = 18446744073709551615ULL, Small = 1 };
+
+struct Settings {
+    Level Volume = Level::Mid;
+    std::optional<Level> Treble = {};
+    std::vector<Level> Steps = {};
+    std::map<std::string, Size> Fits = {};
+    Big Range = Big::Small;
+    int Count = 0;
+};
+
+JsonSerializerSettings with_converter(std::shared_ptr<const JsonConverter<>> converter) {
+    return JsonSerializerSettings{.Converters = {std::move(converter)}};
+}
+
+} // namespace
+
+TEST_CASE("a StringEnumConverter in the settings converts every enum", "[string_enum]") {
+    const auto settings = with_converter(std::make_shared<StringEnumConverter>());
+    const Settings value{.Volume = Level::Low,
+                         .Treble = Level::High,
+                         .Steps = {Level::Mid, static_cast<Level>(5)},
+                         .Fits = {{"a", Size::ExtraLarge}},
+                         .Range = Big::Huge,
+                         .Count = 2};
+    const std::string json = JsonConvert::SerializeObject(value, settings);
+    CHECK(json == R"({"Volume":"Low","Treble":"High","Steps":["Mid",5],"Fits":{"a":"XL"},"Range":"Huge","Count":2})");
+    const auto read = JsonConvert::DeserializeObject<Settings>(
+        R"({"Volume":"high","Treble":null,"Steps":["Low",-1,"1"],"Fits":{"b":"MediumLarge"},)"
+        R"("Range":18446744073709551615,"Count":3})",
+        settings);
+    CHECK(read.Volume == Level::High);
+    CHECK(read.Treble == std::nullopt);
+    CHECK(read.Steps == std::vector<Level>{Level::Low, Level::Low, Level::High});
+    CHECK(read.Fits.at("b") == Size::MediumLarge);
+    CHECK(read.Range == Big::Huge);
+    CHECK(read.Count == 3);
+    CHECK(JsonConvert::SerializeObject(Settings{}, settings).find(R"("Treble":null)") != std::string::npos);
+}
+
+TEST_CASE("a StringEnumConverter in the settings with options", "[string_enum]") {
+    const auto strict = with_converter(std::make_shared<StringEnumConverter>(CamelCaseNamingStrategy{}, false));
+    CHECK(JsonConvert::SerializeObject(Size::MediumLarge, strict) == R"("mediumLarge")");
+    CHECK(JsonConvert::DeserializeObject<Size>(R"("mediumLarge")", strict) == Size::MediumLarge);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Size>("1", strict), JsonSerializationException);
+    CHECK_THROWS_WITH(JsonConvert::SerializeObject(static_cast<Size>(8), strict), "Integer value 8 is not allowed. Path ''.");
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Level>("300", with_converter(std::make_shared<StringEnumConverter>())),
+                    JsonSerializationException);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Level>("-300", with_converter(std::make_shared<StringEnumConverter>())),
+                    JsonSerializationException);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Level>("1.5", with_converter(std::make_shared<StringEnumConverter>())),
+                    JsonSerializationException);
+    CHECK(JsonConvert::DeserializeObject<std::uint8_t>("1", with_converter(std::make_shared<StringEnumConverter>())) == 1);
+}
+
+TEST_CASE("StringEnumConverter converts only enums", "[string_enum]") {
+    StringEnumConverter converter;
+    converter.AllowIntegerValues(false);
+    CHECK_FALSE(converter.AllowIntegerValues());
+    (void)JsonConvert::SerializeObject(Level::Mid, with_converter(std::make_shared<StringEnumConverter>()));
+    CHECK(converter.CanConvert(typeid(Level)));
+    CHECK_FALSE(converter.CanConvert(typeid(int)));
+    CHECK_FALSE(converter.CanConvert(typeid(Settings)));
+    std::string out;
+    JsonTextWriter writer(out);
+    const int number = 1;
+    CHECK_THROWS_WITH(converter.write_untyped(writer, &number, typeid(int), JsonSerializer{}),
+                      StartsWith("StringEnumConverter can't convert type"));
 }

@@ -67,19 +67,6 @@ struct serialization_context {
     reflect_json::MissingMemberHandling missing_member_handling = reflect_json::MissingMemberHandling::Ignore;
 };
 
-/// The first of the call's converters that converts T, if any.
-template <typename T>
-const JsonConverter<>* runtime_converter(const serialization_context& context) {
-    if (context.converters == nullptr) {
-        return nullptr;
-    }
-    for (const auto& converter : *context.converters) {
-        if (converter != nullptr && converter->CanConvert(typeid(T))) {
-            return converter.get();
-        }
-    }
-    return nullptr;
-}
 
 /// Whether `value` includes `flag` (Ignore or Populate).
 constexpr bool has_flag(DefaultValueHandling value, DefaultValueHandling flag) noexcept {

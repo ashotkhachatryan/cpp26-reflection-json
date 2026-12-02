@@ -11,34 +11,10 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <typeinfo>
+#include <vector>
 
 namespace reflect_json {
-
-namespace detail {
-
-template <typename T>
-struct string_enum_target : std::false_type {};
-template <typename E>
-    requires std::is_enum_v<E>
-struct string_enum_target<E> : std::true_type {
-    using enum_type = E;
-};
-template <typename E>
-    requires std::is_enum_v<E>
-struct string_enum_target<std::optional<E>> : std::true_type {
-    using enum_type = E;
-};
-
-/// Enum names renamed by a naming strategy.
-struct renamed_enum_names {
-    const std::function<std::string(std::string_view, bool)>& rename;
-    template <typename E>
-    [[nodiscard]] std::string name(std::size_t i) const {
-        return rename(enum_entries<E>[i].name, enum_entries<E>[i].specified);
-    }
-};
-
-} // namespace detail
 
 /// Writes enums as their names, and reads them from names or numbers.
 ///
@@ -52,11 +28,13 @@ struct renamed_enum_names {
 /// identifiers, comma-separated names, and numbers unless
 /// AllowIntegerValues is off.
 ///
-/// Attach it to an enum or a member (an enum or an optional enum):
+/// It converts enums and optional enums. Put it in the settings' Converters
+/// for every enum, or attach it to an enum, a member, or a container
+/// member's items:
 ///
 ///     enum class [[=JsonConverterAttribute<StringEnumConverter>{}]] Color { Red, Green };
 ///     [[=JsonConverterAttribute<StringEnumConverter, CamelCaseNamingStrategy{}, false>{}]] Size size;
-class StringEnumConverter {
+class StringEnumConverter : public JsonConverter<> {
 public:
     /// Names as they are; integers allowed.
     StringEnumConverter() = default;
@@ -84,86 +62,140 @@ public:
         };
     }
 
+    /// True for enums and optional enums. (A type counts once a serializer
+    /// has met it, which it does before asking.)
+    [[nodiscard]] bool CanConvert(const std::type_info& objectType) const override {
+        return detail::enum_registry::find(objectType) != nullptr;
+    }
+
     template <typename T>
-        requires detail::string_enum_target<T>::value
-    void WriteJson(JsonWriter& writer, const T& value, const JsonSerializer&) const {
-        using E = typename detail::string_enum_target<T>::enum_type;
-        if constexpr (!std::is_enum_v<T>) {
-            if (!value) {
-                writer.WriteNull();
-                return;
-            }
+        requires detail::enum_like<T>::value
+    void WriteJson(JsonWriter& writer, const T& value, const JsonSerializer& serializer) const {
+        write(writer, &value, detail::enum_access_of<T>(), serializer);
+    }
+
+    template <typename T>
+        requires detail::enum_like<T>::value
+    T ReadJson(JsonReader& reader, const T* existingValue, const JsonSerializer& serializer) const {
+        T result = existingValue != nullptr ? *existingValue : T{};
+        read(reader, &result, detail::enum_access_of<T>(), serializer);
+        return result;
+    }
+
+    void write_untyped(JsonWriter& writer, const void* value, const std::type_info& objectType,
+                       const JsonSerializer& serializer) const override {
+        write(writer, value, access_for(objectType), serializer);
+    }
+
+    void read_untyped(JsonReader& reader, void* value, bool, const std::type_info& objectType,
+                      const JsonSerializer& serializer) const override {
+        read(reader, value, access_for(objectType), serializer);
+    }
+
+private:
+    static const detail::enum_access& access_for(const std::type_info& objectType) {
+        const detail::enum_access* access = detail::enum_registry::find(objectType);
+        if (access == nullptr) {
+            throw JsonSerializationException::Create(
+                std::string("StringEnumConverter can't convert type ") + objectType.name() + ".", "", std::nullopt);
         }
-        const E e = enum_value(value);
-        std::optional<std::string> name = rename_ ? detail::enum_to_string(e, detail::renamed_enum_names{rename_})
-                                                  : detail::enum_to_string(e);
-        if (name) {
+        return *access;
+    }
+
+    /// The names to use for an enum: renamed, or the enum's own.
+    [[nodiscard]] std::optional<std::vector<std::string>> renamed(const detail::enum_description& description) const {
+        if (!rename_) {
+            return std::nullopt;
+        }
+        std::vector<std::string> names;
+        names.reserve(description.items.size());
+        for (const auto& item : description.items) {
+            names.push_back(rename_(item.name, item.specified));
+        }
+        return names;
+    }
+
+    void write(JsonWriter& writer, const void* value, const detail::enum_access& access,
+               const JsonSerializer&) const {
+        if (!access.has_value(value)) {
+            writer.WriteNull();
+            return;
+        }
+        const detail::enum_description& description = *access.description;
+        const std::uint64_t bits = access.load(value);
+        const auto names = renamed(description);
+        if (const auto name =
+                detail::enum_to_string(description, bits, detail::enum_names(description, names ? &*names : nullptr))) {
             writer.WriteValue(std::string_view(*name));
             return;
         }
-        using U = std::underlying_type_t<E>;
-        const std::string number = std::to_string(static_cast<U>(e));
+        const std::string number = description.is_signed ? std::to_string(static_cast<std::int64_t>(bits))
+                                                         : std::to_string(bits);
         if (!allow_integer_values_) {
             throw JsonSerializationException::Create("Integer value " + number + " is not allowed.",
                                                      writer.ContainerPath(), std::nullopt);
         }
-        if constexpr (std::is_signed_v<U>) {
-            writer.WriteValue(static_cast<std::int64_t>(e));
+        if (description.is_signed) {
+            writer.WriteValue(static_cast<std::int64_t>(bits));
         } else {
-            writer.WriteValue(static_cast<std::uint64_t>(e));
+            writer.WriteValue(bits);
         }
     }
 
-    template <typename T>
-        requires detail::string_enum_target<T>::value
-    T ReadJson(JsonReader& reader, const T*, const JsonSerializer&) const {
-        using E = typename detail::string_enum_target<T>::enum_type;
-        constexpr bool nullable = !std::is_enum_v<T>;
+    void read(JsonReader& reader, void* value, const detail::enum_access& access, const JsonSerializer&) const {
+        const detail::enum_description& description = *access.description;
         const JsonToken token = reader.TokenType();
         if (token == JsonToken::Null) {
-            if constexpr (nullable) {
-                return T{};
-            } else {
+            if (!access.nullable) {
                 detail::throw_serialization_error(reader, std::string("Cannot convert null value to ") +
-                                                              detail::type_name<T> + ".");
+                                                              access.type_name + ".");
             }
+            access.reset(value);
+            return;
         }
         if (token == JsonToken::String) {
             const auto& text = std::get<std::string>(reader.Value());
-            if constexpr (nullable) {
-                if (text.empty()) {
-                    return T{};
-                }
+            if (access.nullable && text.empty()) {
+                access.reset(value);
+                return;
             }
-            const std::optional<E> parsed =
-                rename_ ? detail::parse_enum<E>(text, detail::renamed_enum_names{rename_}, allow_integer_values_)
-                        : detail::parse_enum<E>(text, detail::plain_enum_names{}, allow_integer_values_);
-            if (!parsed) {
-                detail::throw_conversion_error<T>(reader);
+            const auto names = renamed(description);
+            const auto bits = detail::parse_enum(description, text,
+                                                 detail::enum_names(description, names ? &*names : nullptr),
+                                                 allow_integer_values_);
+            if (!bits) {
+                detail::throw_conversion_error(reader, access.type_name);
             }
-            return T(*parsed);
+            access.store(value, *bits);
+            return;
         }
         if (token == JsonToken::Integer) {
-            std::underlying_type_t<E> number{};
-            if (!allow_integer_values_ || !detail::in_range(reader.Value(), number)) {
-                detail::throw_conversion_error<T>(reader);
+            const auto bits = allow_integer_values_ ? integer_bits(reader.Value(), description) : std::nullopt;
+            if (!bits) {
+                detail::throw_conversion_error(reader, access.type_name);
             }
-            return T(static_cast<E>(number));
+            access.store(value, *bits);
+            return;
         }
         detail::throw_serialization_error(reader, "Unexpected token " + ToString(token) + " when parsing enum.");
     }
 
-    [[nodiscard]] bool CanRead() const noexcept { return true; }
-    [[nodiscard]] bool CanWrite() const noexcept { return true; }
-
-private:
-    template <typename T>
-    static auto enum_value(const T& value) {
-        if constexpr (std::is_enum_v<T>) {
-            return value;
-        } else {
-            return *value;
+    /// An integer token's bits, if it fits the enum.
+    static std::optional<std::uint64_t> integer_bits(const TokenValue& token,
+                                                     const detail::enum_description& description) {
+        if (const auto* i = std::get_if<std::int64_t>(&token)) {
+            if (*i < description.min || (*i > 0 && static_cast<std::uint64_t>(*i) > description.max)) {
+                return std::nullopt;
+            }
+            return static_cast<std::uint64_t>(*i);
         }
+        if (const auto* u = std::get_if<std::uint64_t>(&token)) {
+            if (*u > description.max) {
+                return std::nullopt;
+            }
+            return *u;
+        }
+        return std::nullopt;
     }
 
     std::function<std::string(std::string_view, bool)> rename_;

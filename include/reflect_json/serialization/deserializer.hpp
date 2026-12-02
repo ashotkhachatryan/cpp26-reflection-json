@@ -55,6 +55,71 @@ template <typename T>
 inline constexpr const char* type_name =
     std::define_static_string(readable_type_name(std::meta::display_string_of(^^T)));
 
+template <typename T>
+struct enum_like : std::false_type {};
+template <typename E>
+    requires std::is_enum_v<E>
+struct enum_like<E> : std::true_type {
+    using enum_type = E;
+};
+template <typename E>
+    requires std::is_enum_v<E>
+struct enum_like<std::optional<E>> : std::true_type {
+    using enum_type = E;
+};
+
+/// The untyped access to T, an enum or optional enum, registered so that
+/// converters chosen at runtime recognize it.
+template <typename T>
+const enum_access& enum_access_of() {
+    using E = typename enum_like<T>::enum_type;
+    static const enum_access access = [] {
+        enum_access result{
+            .description = &enum_description_of<E>,
+            .type_name = type_name<T>,
+            .nullable = !std::is_enum_v<T>,
+            .has_value = [](const void* value) {
+                if constexpr (std::is_enum_v<T>) {
+                    (void)value;
+                    return true;
+                } else {
+                    return static_cast<const T*>(value)->has_value();
+                }
+            },
+            .load = [](const void* value) {
+                if constexpr (std::is_enum_v<T>) {
+                    return enum_bits(*static_cast<const T*>(value));
+                } else {
+                    return enum_bits(**static_cast<const T*>(value));
+                }
+            },
+            .store = [](void* value, std::uint64_t bits) { *static_cast<T*>(value) = enum_from_bits<E>(bits); },
+            .reset = [](void* value) { *static_cast<T*>(value) = T{}; },
+        };
+        return result;
+    }();
+    static const bool registered = (enum_registry::add(typeid(T), access), true);
+    (void)registered;
+    return access;
+}
+
+/// The first of the call's converters that converts T, if any.
+template <typename T>
+const JsonConverter<>* runtime_converter(const serialization_context& context) {
+    if (context.converters == nullptr) {
+        return nullptr;
+    }
+    if constexpr (enum_like<T>::value) {
+        (void)enum_access_of<T>();
+    }
+    for (const auto& converter : *context.converters) {
+        if (converter != nullptr && converter->CanConvert(typeid(T))) {
+            return converter.get();
+        }
+    }
+    return nullptr;
+}
+
 [[noreturn]] inline void throw_serialization_error(const JsonReader& reader, std::string_view message) {
     std::optional<LineInfo> line;
     if (reader.HasLineInfo()) {
@@ -87,10 +152,15 @@ inline std::string describe_current_value(const JsonReader& reader) {
         reader.Value());
 }
 
+/// "Error converting value ... to type '...'." for the current value.
+[[noreturn]] inline void throw_conversion_error(const JsonReader& reader, std::string_view type) {
+    throw_serialization_error(reader, "Error converting value " + describe_current_value(reader) + " to type '" +
+                                          std::string(type) + "'.");
+}
+
 template <typename T>
 [[noreturn]] void throw_conversion_error(const JsonReader& reader) {
-    throw_serialization_error(reader, "Error converting value " + describe_current_value(reader) + " to type '" +
-                                          type_name<T> + "'.");
+    throw_conversion_error(reader, type_name<T>);
 }
 
 /// Reads the next token, skipping comments. Returns false at the end.

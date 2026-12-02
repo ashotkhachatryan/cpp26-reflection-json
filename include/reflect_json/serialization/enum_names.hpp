@@ -1,5 +1,6 @@
 // Enum names: the names enumerators are written with, parsing text into
-// an enum, and formatting an enum as text.
+// an enum, and formatting an enum as text. The work is done on a runtime
+// description of the enum, so that converters chosen at runtime can use it.
 #pragma once
 
 #include <reflect_json/serialization/annotations.hpp>
@@ -9,26 +10,62 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <meta>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
 namespace reflect_json::detail {
 
-/// An enumerator's value and names, in a form that can reach runtime code.
+/// An enum value as 64 bits: sign-extended for signed enums.
 template <typename E>
-struct enum_entry {
-    E value;
+constexpr std::uint64_t enum_bits(E value) {
+    using U = std::underlying_type_t<E>;
+    if constexpr (std::is_signed_v<U>) {
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<U>(value)));
+    } else {
+        return static_cast<std::uint64_t>(static_cast<U>(value));
+    }
+}
+
+/// The enum value with the given bits (truncated to the enum's size).
+template <typename E>
+constexpr E enum_from_bits(std::uint64_t bits) {
+    return static_cast<E>(static_cast<std::underlying_type_t<E>>(bits));
+}
+
+/// One enumerator, as runtime code sees it.
+struct enum_item {
+    std::uint64_t bits;
     /// The name it is written with: its EnumMember Value, or its identifier.
     const char* name;
     /// Its identifier.
     const char* identifier;
     /// Whether the name comes from EnumMember.
     bool specified;
+};
+
+/// An enum, as runtime code sees it.
+struct enum_description {
+    /// Whether it is annotated with Flags.
+    bool flags;
+    /// Whether its underlying type is signed.
+    bool is_signed;
+    /// The range of its underlying type.
+    std::int64_t min;
+    std::uint64_t max;
+    /// Its enumerators, in declaration order.
+    std::span<const enum_item> items;
+    /// Indices into `items` by bits, smallest first (and in declaration
+    /// order among equal values).
+    std::span<const std::size_t> order;
 };
 
 /// The EnumMember annotation on an enumerator, or a default one.
@@ -38,8 +75,8 @@ consteval EnumMember enum_member_of(std::meta::info enumerator) {
 }
 
 template <typename E>
-consteval std::vector<enum_entry<E>> make_enum_entries() {
-    std::vector<enum_entry<E>> entries;
+consteval std::vector<enum_item> make_enum_items() {
+    std::vector<enum_item> items;
     std::vector<std::string> names;
     for (const std::meta::info e : std::meta::enumerators_of(^^E)) {
         const EnumMember member = enum_member_of(e);
@@ -51,34 +88,20 @@ consteval std::vector<enum_entry<E>> make_enum_entries() {
                                        ^^E);
         }
         names.push_back(name);
-        entries.push_back({std::meta::extract<E>(e), std::define_static_string(name),
-                           std::define_static_string(identifier), member.Value.has_value});
+        items.push_back({enum_bits(std::meta::extract<E>(e)), std::define_static_string(name),
+                         std::define_static_string(identifier), member.Value.has_value});
     }
-    return entries;
+    return items;
 }
 
-/// Every enumerator of E, in declaration order.
 template <typename E>
-inline constexpr auto enum_entries = std::define_static_array(make_enum_entries<E>());
+inline constexpr auto enum_items = std::define_static_array(make_enum_items<E>());
 
-/// Whether E is annotated with Flags.
-template <typename E>
-inline constexpr bool is_flags_enum = has_annotation<Flags>(^^E);
-
-/// An enum value as an unsigned number, for combining flags.
-template <typename E>
-constexpr std::uint64_t enum_bits(E value) {
-    using U = std::underlying_type_t<E>;
-    return static_cast<std::uint64_t>(static_cast<std::make_unsigned_t<U>>(static_cast<U>(value)));
-}
-
-/// The indices of enum_entries<E> by value, smallest first (and in
-/// declaration order among equal values).
 template <typename E>
 inline constexpr auto enum_order = [] consteval {
     std::vector<std::pair<std::uint64_t, std::size_t>> order;
-    for (std::size_t i = 0; i < enum_entries<E>.size(); ++i) {
-        order.emplace_back(enum_bits(enum_entries<E>[i].value), i);
+    for (std::size_t i = 0; i < enum_items<E>.size(); ++i) {
+        order.emplace_back(enum_items<E>[i].bits, i);
     }
     std::ranges::stable_sort(order, [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<std::size_t> indices;
@@ -88,56 +111,69 @@ inline constexpr auto enum_order = [] consteval {
     return std::define_static_array(indices);
 }();
 
-/// The names an enum is written and read with: entry i's name, as given.
-/// Other name sources have the same `name<E>(i)`, returning a string or a
-/// string_view.
-struct plain_enum_names {
-    template <typename E>
-    [[nodiscard]] std::string_view name(std::size_t i) const {
-        return enum_entries<E>[i].name;
+template <typename E>
+inline constexpr enum_description enum_description_of = {
+    .flags = has_annotation<Flags>(^^E),
+    .is_signed = std::is_signed_v<std::underlying_type_t<E>>,
+    .min = static_cast<std::int64_t>(std::numeric_limits<std::underlying_type_t<E>>::min()),
+    .max = static_cast<std::uint64_t>(std::numeric_limits<std::underlying_type_t<E>>::max()),
+    .items = enum_items<E>,
+    .order = enum_order<E>,
+};
+
+/// The names an enum is written and read with: the items' own names, or
+/// `renamed` (one per item) when given.
+class enum_names {
+public:
+    explicit enum_names(const enum_description& description, const std::vector<std::string>* renamed = nullptr)
+        : description_(description), renamed_(renamed) {}
+    [[nodiscard]] std::string_view operator[](std::size_t i) const {
+        return renamed_ != nullptr ? std::string_view((*renamed_)[i]) : std::string_view(description_.items[i].name);
     }
+
+private:
+    const enum_description& description_;
+    const std::vector<std::string>* renamed_;
 };
 
 /// The text for an enum value: its name, or for a Flags enum, the names
 /// of the flags it combines separated by ", " (the name of a zero value
 /// for zero). No text if the value has no name or isn't a combination of
-/// named flags. `names` gives each entry's name.
-template <typename E, typename Names = plain_enum_names>
-std::optional<std::string> enum_to_string(E value, const Names& names = {}) {
-    constexpr auto& order = enum_order<E>;
-    if constexpr (!is_flags_enum<E>) {
+/// named flags.
+inline std::optional<std::string> enum_to_string(const enum_description& description, std::uint64_t bits,
+                                                 const enum_names& names) {
+    const auto& items = description.items;
+    const auto& order = description.order;
+    if (!description.flags) {
         for (const std::size_t i : order) {
-            if (enum_entries<E>[i].value == value) {
-                return std::string(names.template name<E>(i));
+            if (items[i].bits == bits) {
+                return std::string(names[i]);
             }
         }
         return std::nullopt;
-    } else {
-        std::uint64_t rest = enum_bits(value);
-        const std::uint64_t original = rest;
-        std::string text;
-        for (std::size_t k = order.size(); k-- > 0;) {
-            const std::uint64_t bits = enum_bits(enum_entries<E>[order[k]].value);
-            if (k == 0 && bits == 0) {
-                break;
-            }
-            if ((rest & bits) == bits) {
-                rest -= bits;
-                text.insert(0, text.empty() ? std::string(names.template name<E>(order[k]))
-                                            : std::string(names.template name<E>(order[k])) + ", ");
-            }
-        }
-        if (rest != 0) {
-            return std::nullopt;
-        }
-        if (original == 0) {
-            if (!order.empty() && enum_bits(enum_entries<E>[order[0]].value) == 0) {
-                return std::string(names.template name<E>(order[0]));
-            }
-            return std::nullopt;
-        }
-        return text;
     }
+    std::uint64_t rest = bits;
+    std::string text;
+    for (std::size_t k = order.size(); k-- > 0;) {
+        const std::uint64_t item = items[order[k]].bits;
+        if (k == 0 && item == 0) {
+            break;
+        }
+        if ((rest & item) == item) {
+            rest -= item;
+            text.insert(0, text.empty() ? std::string(names[order[k]]) : std::string(names[order[k]]) + ", ");
+        }
+    }
+    if (rest != 0) {
+        return std::nullopt;
+    }
+    if (bits == 0) {
+        if (!order.empty() && items[order[0]].bits == 0) {
+            return std::string(names[order[0]]);
+        }
+        return std::nullopt;
+    }
+    return text;
 }
 
 /// Parses an enum from text: a name, an integer (surrounding whitespace
@@ -146,31 +182,29 @@ std::optional<std::string> enum_to_string(E value, const Names& names = {}) {
 /// the written names, then the identifiers, exactly and then ignoring ASCII
 /// case. Values without a name are kept as they are. No value if the text
 /// matches none of these.
-template <typename E, typename Names = plain_enum_names>
-std::optional<E> parse_enum(std::string_view text, const Names& names = {}, bool allow_numbers = true) {
-    using U = std::underlying_type_t<E>;
-    constexpr auto& entries = enum_entries<E>;
-    const auto find = [&](std::string_view part, bool ignore_case) -> std::optional<E> {
+inline std::optional<std::uint64_t> parse_enum(const enum_description& description, std::string_view text,
+                                               const enum_names& names, bool allow_numbers = true) {
+    const auto& items = description.items;
+    const auto find = [&](std::string_view part, bool ignore_case) -> std::optional<std::uint64_t> {
         const auto same = [&](std::string_view a, std::string_view b) {
             return ignore_case ? equals_ignoring_ascii_case(a, b) : a == b;
         };
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            if (same(part, std::string_view(names.template name<E>(i)))) {
-                return entries[i].value;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (same(part, names[i])) {
+                return items[i].bits;
             }
         }
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            if (same(part, entries[i].identifier)) {
-                return entries[i].value;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (same(part, items[i].identifier)) {
+                return items[i].bits;
             }
         }
         return std::nullopt;
     };
-    const auto find_whole = [&](bool ignore_case) -> std::optional<E> {
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const auto& name = names.template name<E>(i);
-            if (ignore_case ? equals_ignoring_ascii_case(text, name) : text == std::string_view(name)) {
-                return entries[i].value;
+    const auto find_whole = [&](bool ignore_case) -> std::optional<std::uint64_t> {
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (ignore_case ? equals_ignoring_ascii_case(text, names[i]) : text == names[i]) {
+                return items[i].bits;
             }
         }
         return std::nullopt;
@@ -197,16 +231,30 @@ std::optional<E> parse_enum(std::string_view text, const Names& names = {}, bool
         if (digits.front() == '+') {
             digits.remove_prefix(1);
         }
-        U number{};
-        const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), number);
-        if (!digits.empty() && result.ec == std::errc() && result.ptr == digits.data() + digits.size()) {
+        const char* const end = digits.data() + digits.size();
+        std::optional<std::uint64_t> number;
+        if (description.is_signed) {
+            std::int64_t value = 0;
+            const auto result = std::from_chars(digits.data(), end, value);
+            if (result.ec == std::errc() && result.ptr == end && value >= description.min &&
+                (value < 0 || static_cast<std::uint64_t>(value) <= description.max)) {
+                number = static_cast<std::uint64_t>(value);
+            }
+        } else {
+            std::uint64_t value = 0;
+            const auto result = std::from_chars(digits.data(), end, value);
+            if (result.ec == std::errc() && result.ptr == end && value <= description.max) {
+                number = value;
+            }
+        }
+        if (number) {
             if (!allow_numbers) {
                 return std::nullopt;
             }
-            return static_cast<E>(number);
+            return number;
         }
     }
-    std::make_unsigned_t<U> combined = 0;
+    std::uint64_t combined = 0;
     std::size_t start = 0;
     while (start <= text.size()) {
         std::size_t end = text.find(',', start);
@@ -221,10 +269,68 @@ std::optional<E> parse_enum(std::string_view text, const Names& names = {}, bool
         if (!found) {
             return find_whole(true);
         }
-        combined |= static_cast<std::make_unsigned_t<U>>(static_cast<U>(*found));
+        combined |= *found;
         start = end + 1;
     }
-    return static_cast<E>(static_cast<U>(combined));
+    return combined;
 }
+
+/// enum_to_string for an enum value, with its own names.
+template <typename E>
+std::optional<std::string> enum_to_string(E value) {
+    return enum_to_string(enum_description_of<E>, enum_bits(value), enum_names(enum_description_of<E>));
+}
+
+/// parse_enum for E, with its own names.
+template <typename E>
+std::optional<E> parse_enum(std::string_view text) {
+    if (const auto bits = parse_enum(enum_description_of<E>, text, enum_names(enum_description_of<E>))) {
+        return enum_from_bits<E>(*bits);
+    }
+    return std::nullopt;
+}
+
+/// Access to a value of an enum type, or of an optional enum, through an
+/// untyped pointer: for converters chosen at runtime.
+struct enum_access {
+    const enum_description* description;
+    /// The C++ name of the type, for error messages.
+    const char* type_name;
+    /// Whether the type is an optional enum.
+    bool nullable;
+    bool (*has_value)(const void* value);
+    std::uint64_t (*load)(const void* value);
+    void (*store)(void* value, std::uint64_t bits);
+    void (*reset)(void* value);
+};
+
+/// Enum types the serializer has met, so that converters chosen at
+/// runtime can tell what a type_info is.
+class enum_registry {
+public:
+    static void add(const std::type_info& type, const enum_access& access) {
+        const std::scoped_lock lock(mutex());
+        entries().emplace_back(&type, &access);
+    }
+    static const enum_access* find(const std::type_info& type) {
+        const std::scoped_lock lock(mutex());
+        for (const auto& [known, access] : entries()) {
+            if (*known == type) {
+                return access;
+            }
+        }
+        return nullptr;
+    }
+
+private:
+    static std::mutex& mutex() {
+        static std::mutex instance;
+        return instance;
+    }
+    static std::vector<std::pair<const std::type_info*, const enum_access*>>& entries() {
+        static std::vector<std::pair<const std::type_info*, const enum_access*>> instance;
+        return instance;
+    }
+};
 
 } // namespace reflect_json::detail
