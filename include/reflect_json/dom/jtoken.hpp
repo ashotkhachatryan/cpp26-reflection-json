@@ -3,6 +3,7 @@
 
 #include <reflect_json/core/big_integer.hpp>
 #include <reflect_json/core/json_reader.hpp>
+#include <reflect_json/core/json_writer.hpp>
 
 #include <concepts>
 #include <cstddef>
@@ -125,6 +126,13 @@ public:
     /// JsonReaderException.
     [[nodiscard]] static std::unique_ptr<JToken> Parse(std::string_view json, const JsonLoadSettings& settings = {});
 
+    /// Writes the node, and everything below it, to `writer`.
+    virtual void WriteTo(JsonWriter& writer) const = 0;
+
+    /// The node as JSON text, indented by default.
+    [[nodiscard]] std::string ToString(reflect_json::Formatting formatting) const;
+    [[nodiscard]] virtual std::string ToString() const { return ToString(Formatting::Indented); }
+
 protected:
     JToken() = default;
     /// A copy has no parent.
@@ -213,6 +221,14 @@ public:
     [[nodiscard]] JTokenType Type() const noexcept override { return type_; }
     [[nodiscard]] bool HasValues() const noexcept override { return false; }
 
+    void WriteTo(JsonWriter& writer) const override;
+
+    /// The value as plain text, not JSON: strings without quotes, numbers
+    /// in their shortest form ("1" for 1.0), True or False, bytes in base64,
+    /// and an empty string for null and undefined.
+    [[nodiscard]] std::string ToString() const override;
+    using JToken::ToString;
+
     /// The value held.
     [[nodiscard]] const JValueData& Value() const noexcept { return value_; }
 
@@ -232,6 +248,12 @@ private:
 
     JTokenType type_;
     JValueData value_;
+};
+
+/// Raw JSON, written as it is.
+class JRaw : public JValue {
+public:
+    explicit JRaw(std::string rawJson) : JValue(JTokenType::Raw, std::move(rawJson)) {}
 };
 
 /// Iterates over the children of a container as `Item&`.
@@ -367,6 +389,7 @@ public:
     ~JProperty() override = default;
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Property; }
+    void WriteTo(JsonWriter& writer) const override;
 
     /// The property's name.
     [[nodiscard]] const std::string& Name() const noexcept { return name_; }
@@ -408,6 +431,7 @@ public:
     ~JArray() override = default;
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Array; }
+    void WriteTo(JsonWriter& writer) const override;
 
     /// Loads an array from `reader`, which must be on (or before) its
     /// start. Throws JsonReaderException.
@@ -450,6 +474,7 @@ public:
     ~JObject() override = default;
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Object; }
+    void WriteTo(JsonWriter& writer) const override;
 
     /// Loads an object from `reader`, which must be on (or before) its
     /// start. Throws JsonReaderException.

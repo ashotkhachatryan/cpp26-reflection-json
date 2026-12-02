@@ -113,7 +113,8 @@ public:
         case JsonToken::Undefined:
             return value();
         default:
-            fail("Error reading JToken from JsonReader. Unexpected token: " + ToString(reader_.TokenType()));
+            fail("Error reading JToken from JsonReader. Unexpected token: " +
+                 reflect_json::ToString(reader_.TokenType()));
         }
     }
 
@@ -289,7 +290,7 @@ JObject JObject::Load(JsonReader& reader, const JsonLoadSettings& settings) {
     }
     if (reader.TokenType() != JsonToken::StartObject) {
         loader.fail("Error reading JObject from JsonReader. Current JsonReader item is not an object: " +
-                    ToString(reader.TokenType()));
+                    reflect_json::ToString(reader.TokenType()));
     }
     JObject object;
     loader.set_line_info(object);
@@ -311,7 +312,7 @@ JArray JArray::Load(JsonReader& reader, const JsonLoadSettings& settings) {
     }
     if (reader.TokenType() != JsonToken::StartArray) {
         loader.fail("Error reading JArray from JsonReader. Current JsonReader item is not an array: " +
-                    ToString(reader.TokenType()));
+                    reflect_json::ToString(reader.TokenType()));
     }
     JArray array;
     loader.set_line_info(array);
