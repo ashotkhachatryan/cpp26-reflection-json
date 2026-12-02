@@ -58,8 +58,25 @@ public:
     void WriteValue(const BigInteger& value) override;
     void WriteValue(std::span<const std::uint8_t> value) override;
 
+    /// How many IndentChar() characters make one level of indentation, for
+    /// Formatting::Indented. The default is 2. A negative value throws
+    /// std::invalid_argument.
+    [[nodiscard]] int Indentation() const noexcept { return indentation_; }
+    void Indentation(int value);
+
+    /// The character that indents, for Formatting::Indented. The default is
+    /// a space.
+    [[nodiscard]] char IndentChar() const noexcept { return indent_char_; }
+    void IndentChar(char value) noexcept { indent_char_ = value; }
+
+    /// The line break written before each indented line. The default is
+    /// `\n` on every platform.
+    [[nodiscard]] const std::string& NewLine() const noexcept { return new_line_; }
+    void NewLine(std::string value) { new_line_ = std::move(value); }
+
 protected:
     void WriteEnd(JsonToken token) override;
+    void WriteIndent() override;
     void WriteValueDelimiter() override;
     void WriteIndentSpace() override;
 
@@ -70,6 +87,9 @@ private:
 
     std::string* string_ = nullptr;
     std::ostream* stream_ = nullptr;
+    std::string new_line_ = "\n";
+    int indentation_ = 2;
+    char indent_char_ = ' ';
     // Exceptions in flight when the writer was made; more at destruction
     // means it is being unwound.
     int uncaught_exceptions_ = 0;

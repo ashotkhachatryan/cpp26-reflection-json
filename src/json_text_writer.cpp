@@ -3,10 +3,12 @@
 #include "base64.hpp"
 #include "utf8.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <exception>
 #include <ostream>
+#include <stdexcept>
 
 namespace reflect_json {
 
@@ -189,6 +191,27 @@ void JsonTextWriter::WriteEnd(JsonToken token) {
     case JsonToken::EndArray: write(']'); break;
     default: write(')'); break;
     }
+}
+
+void JsonTextWriter::WriteIndent() {
+    write(new_line_);
+    // Indentation is written in pieces of a fixed size.
+    constexpr std::size_t piece = 16;
+    std::array<char, piece> spaces;
+    spaces.fill(indent_char_);
+    auto count = static_cast<std::size_t>(Top()) * static_cast<std::size_t>(indentation_);
+    while (count > 0) {
+        const std::size_t n = std::min(count, piece);
+        write(std::string_view(spaces.data(), n));
+        count -= n;
+    }
+}
+
+void JsonTextWriter::Indentation(int value) {
+    if (value < 0) {
+        throw std::invalid_argument("Indentation value must be greater than 0.");
+    }
+    indentation_ = value;
 }
 
 void JsonTextWriter::WriteValueDelimiter() { write(','); }

@@ -296,3 +296,115 @@ TEST_CASE("the writer can be moved", "[json_text_writer]") {
     second.WriteEndArray();
     CHECK(out == "[1]");
 }
+
+TEST_CASE("indented output", "[json_text_writer][indented]") {
+    std::string out;
+    JsonTextWriter writer(out);
+    writer.Formatting(Formatting::Indented);
+    writer.WriteStartObject();
+    writer.WritePropertyName("CPU");
+    writer.WriteValue("Intel");
+    writer.WritePropertyName("PSU");
+    writer.WriteValue("500W");
+    writer.WritePropertyName("Drives");
+    writer.WriteStartArray();
+    writer.WriteValue("DVD read/writer");
+    writer.WriteComment("(broken)");
+    writer.WriteValue("500 gigabyte hard drive");
+    writer.WriteValue("200 gigabyte hard drive");
+    writer.WriteEnd();
+    writer.WritePropertyName("Empty");
+    writer.WriteStartObject();
+    writer.WriteEndObject();
+    writer.WritePropertyName("Con");
+    writer.WriteStartConstructor("Date");
+    writer.WriteValue(1);
+    writer.WriteEndConstructor();
+    writer.WriteEndObject();
+    CHECK(writer.WriteState() == WriteState::Start);
+    CHECK(out == R"({
+  "CPU": "Intel",
+  "PSU": "500W",
+  "Drives": [
+    "DVD read/writer"
+    /*(broken)*/,
+    "500 gigabyte hard drive",
+    "200 gigabyte hard drive"
+  ],
+  "Empty": {},
+  "Con": new Date(
+    1
+  )
+})");
+}
+
+TEST_CASE("Close completes indented output", "[json_text_writer][indented]") {
+    std::string out;
+    JsonTextWriter writer(out);
+    writer.Formatting(Formatting::Indented);
+    writer.WriteStartObject();
+    writer.WritePropertyName("Drives");
+    writer.WriteStartArray();
+    writer.WriteValue("DVD");
+    writer.Close();
+    CHECK(out == "{\n  \"Drives\": [\n    \"DVD\"\n  ]\n}");
+}
+
+TEST_CASE("Indentation and IndentChar", "[json_text_writer][indented]") {
+    std::string out;
+    JsonTextWriter writer(out);
+    CHECK(writer.Indentation() == 2);
+    CHECK(writer.IndentChar() == ' ');
+    writer.Formatting(Formatting::Indented);
+    writer.Indentation(5);
+    writer.IndentChar('_');
+    CHECK(writer.Indentation() == 5);
+    CHECK(writer.IndentChar() == '_');
+    writer.WriteStartObject();
+    writer.WritePropertyName("propertyName");
+    writer.WriteValue(1);
+    // Changes apply from the next line.
+    writer.IndentChar('?');
+    writer.Indentation(6);
+    writer.WritePropertyName("prop2");
+    writer.WriteValue(123);
+    writer.WriteEndObject();
+    CHECK(out == "{\n_____\"propertyName\": 1,\n??????\"prop2\": 123\n}");
+
+    CHECK_THROWS_AS(writer.Indentation(-1), std::invalid_argument);
+}
+
+TEST_CASE("deep indentation", "[json_text_writer][indented]") {
+    std::string out;
+    JsonTextWriter writer(out);
+    writer.Formatting(Formatting::Indented);
+    writer.Indentation(10);
+    writer.WriteStartArray();
+    writer.WriteStartArray();
+    writer.WriteValue(1);
+    writer.WriteEndArray();
+    writer.WriteEndArray();
+    CHECK(out == "[\n" + std::string(10, ' ') + "[\n" + std::string(20, ' ') + "1\n" + std::string(10, ' ') + "]\n]");
+}
+
+TEST_CASE("NewLine", "[json_text_writer][indented]") {
+    std::string out;
+    JsonTextWriter writer(out);
+    CHECK(writer.NewLine() == "\n");
+    writer.NewLine("\r\n");
+    writer.Formatting(Formatting::Indented);
+    writer.WriteStartObject();
+    writer.WritePropertyName("prop");
+    writer.WriteValue(true);
+    writer.WriteEndObject();
+    CHECK(out == "{\r\n  \"prop\": true\r\n}");
+}
+
+TEST_CASE("a property name at the start is not indented", "[json_text_writer][indented]") {
+    std::string out;
+    JsonTextWriter writer(out);
+    writer.Formatting(Formatting::Indented);
+    writer.WritePropertyName("a");
+    writer.WriteValue(1);
+    CHECK(out == R"("a": 1)");
+}
