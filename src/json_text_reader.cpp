@@ -8,7 +8,6 @@
 #include <limits>
 #include <format>
 #include <istream>
-#include <iterator>
 
 namespace reflect_json {
 
@@ -164,20 +163,56 @@ utf8_sequence check_utf8(std::string_view text, std::size_t pos) noexcept {
 } // namespace
 
 JsonTextReader::JsonTextReader(std::istream& stream)
-    : owned_text_(std::make_shared<const std::string>(std::istreambuf_iterator<char>(stream),
-                                                      std::istreambuf_iterator<char>())) {
-    std::string_view text = *owned_text_;
-    constexpr std::string_view byte_order_mark = "\xEF\xBB\xBF";
-    if (text.starts_with(byte_order_mark)) {
-        text.remove_prefix(byte_order_mark.size());
+    : stream_(&stream), buffer_(std::make_unique<std::string>()), checked_byte_order_mark_(false) {}
+
+bool JsonTextReader::fill_more() const {
+    if (stream_ == nullptr || stream_ended_) {
+        return false;
     }
-    text_ = text;
+    // Wait for one byte, then take whatever else is ready without waiting.
+    const auto first = stream_->get();
+    if (first == std::istream::traits_type::eof()) {
+        stream_ended_ = true;
+        return false;
+    }
+    buffer_->push_back(static_cast<char>(first));
+    char chunk[4096];
+    while (true) {
+        const std::streamsize count = stream_->readsome(chunk, sizeof chunk);
+        if (count <= 0) {
+            break;
+        }
+        buffer_->append(chunk, static_cast<std::size_t>(count));
+    }
+    text_ = *buffer_;
+    return true;
+}
+
+bool JsonTextReader::ensure_until(std::size_t end) const {
+    while (text_.size() < end) {
+        if (!fill_more()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void JsonTextReader::skip_byte_order_mark() {
+    checked_byte_order_mark_ = true;
+    constexpr std::string_view byte_order_mark = "\xEF\xBB\xBF";
+    if (ensure(1) && text_.front() == byte_order_mark.front() && ensure(3) && text_.starts_with(byte_order_mark)) {
+        buffer_->erase(0, byte_order_mark.size());
+        text_ = *buffer_;
+    }
 }
 
 bool JsonTextReader::Read() {
     // A typed read changes how the next token is parsed; the reads after it,
     // such as the items of an array read as bytes, are plain.
     const read_type_scope scope{read_type_};
+    if (!checked_byte_order_mark_) {
+        skip_byte_order_mark();
+    }
     while (true) {
         switch (CurrentState()) {
         case State::Start:
@@ -268,7 +303,7 @@ bool JsonTextReader::parse_value() {
             }
             return true;
         case 'n':
-            if (pos_ + 1 >= text_.size()) {
+            if (!ensure(2)) {
                 ++pos_;
                 throw_unexpected_end();
             }
@@ -537,6 +572,7 @@ std::string JsonTextReader::read_string(char quote) {
             ++pos_;
             continue;
         }
+        (void)ensure(4); // the longest UTF-8 sequence
         const auto sequence = check_utf8(text_, pos_);
         if (!sequence.valid) {
             std::string bytes;
@@ -581,7 +617,7 @@ void JsonTextReader::read_escape(std::string& out) {
     } else if (is_high_surrogate(code)) {
         while (true) {
             // Look for "\u" plus at least one more character.
-            if (pos_ + 2 < text_.size() && text_[pos_] == '\\' && text_[pos_ + 1] == 'u') {
+            if (ensure(3) && text_[pos_] == '\\' && text_[pos_ + 1] == 'u') {
                 pos_ += 2;
                 const char32_t next = read_hex4();
                 if (is_low_surrogate(next)) {
@@ -606,7 +642,7 @@ void JsonTextReader::read_escape(std::string& out) {
 char32_t JsonTextReader::read_hex4() {
     // Require one more character after the four digits; a string always has
     // at least its closing quote there.
-    if (pos_ + 4 >= text_.size()) {
+    if (!ensure(5)) {
         throw CreateException("Unexpected end while parsing Unicode escape sequence.");
     }
     char32_t code = 0;
@@ -628,7 +664,7 @@ char32_t JsonTextReader::read_hex4() {
 
 void JsonTextReader::parse_literal(std::string_view literal, JsonToken token, TokenValue value,
                                    std::string_view error) {
-    if (text_.size() - pos_ < literal.size()) {
+    if (!ensure(literal.size())) {
         pos_ = text_.size();
         throw_unexpected_end();
     }
@@ -736,6 +772,7 @@ void JsonTextReader::process_carriage_return() {
 }
 
 std::string JsonTextReader::character_at(std::size_t pos) const {
+    (void)ensure_until(pos + 4); // the longest UTF-8 sequence
     if (pos >= text_.size()) {
         return {};
     }
@@ -759,6 +796,7 @@ void JsonTextReader::throw_unexpected_character(std::size_t pos) const {
 void JsonTextReader::throw_unexpected_character_in_typed_read() {
     // A typed read reports the position after the character.
     const std::size_t at = pos_;
+    (void)ensure(4); // the longest UTF-8 sequence
     pos_ += check_utf8(text_, pos_).length;
     throw_unexpected_character(at);
 }

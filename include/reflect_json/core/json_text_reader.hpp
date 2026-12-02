@@ -39,9 +39,15 @@ public:
     explicit JsonTextReader(std::string_view json) noexcept : text_(json) {}
 
     /// Creates a reader over the text of `stream`, which must be UTF-8. A
-    /// UTF-8 byte order mark at the start is skipped. The reader keeps its
-    /// own copy of the text, so the stream may be destroyed afterwards.
+    /// UTF-8 byte order mark at the start is skipped.
+    ///
+    /// The reader takes text from the stream only when it needs more to
+    /// finish a token, so with SupportMultipleContent() it can read values
+    /// from a stream that stays open. The stream must outlive the reader.
     explicit JsonTextReader(std::istream& stream);
+
+    JsonTextReader(JsonTextReader&&) noexcept = default;
+    JsonTextReader& operator=(JsonTextReader&&) noexcept = default;
 
     /// Reads the next token. Returns false at the end of the input.
     /// Throws JsonReaderException for invalid JSON.
@@ -125,7 +131,20 @@ private:
     void eat_whitespace();
     void process_line_feed();
     void process_carriage_return();
-    [[nodiscard]] bool at_end() const noexcept { return pos_ >= text_.size(); }
+    /// Whether the input has no text at `pos_`, after taking more from the
+    /// stream if there is one.
+    [[nodiscard]] bool at_end() const { return pos_ >= text_.size() && !fill_more(); }
+
+    /// Makes `count` bytes from `pos_` available if the input has them.
+    [[nodiscard]] bool ensure(std::size_t count) const { return ensure_until(pos_ + count); }
+    [[nodiscard]] bool ensure_until(std::size_t end) const;
+
+    /// Takes more text from the stream. Returns false at its end, or when
+    /// the reader has no stream.
+    bool fill_more() const;
+
+    /// Skips a UTF-8 byte order mark at the start of a stream.
+    void skip_byte_order_mark();
     /// The character at `pos` for an error message: its UTF-8 text, a
     /// `\uXXXX` escape for a control character (a NUL would end `what()`),
     /// or `\xXX` for a byte that doesn't start valid UTF-8.
@@ -134,8 +153,14 @@ private:
     [[noreturn]] void throw_unexpected_character_in_typed_read();
     [[noreturn]] void throw_unexpected_end() const;
 
-    std::shared_ptr<const std::string> owned_text_; // set when reading a stream
-    std::string_view text_;
+    // When reading a stream, the text taken so far is kept in `buffer_` and
+    // `text_` views it; both grow as more is taken, which reading does on
+    // demand, so they are mutable.
+    std::istream* stream_ = nullptr;
+    mutable std::unique_ptr<std::string> buffer_;
+    mutable bool stream_ended_ = false;
+    bool checked_byte_order_mark_ = true;
+    mutable std::string_view text_;
     std::size_t pos_ = 0;
     std::size_t line_start_ = 0;
     int line_number_ = 1;
