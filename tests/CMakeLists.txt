@@ -20,6 +20,7 @@ add_executable(reflect_json_tests
   core/json_text_writer_test.cpp
   core/json_token_test.cpp
   core/json_writer_test.cpp
+  serialization/annotations_test.cpp
   serialization/contract_test.cpp
   serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
@@ -46,6 +47,10 @@ add_compile_fail_test(unsupported_type compile_fail/unsupported_type.cpp
   "this type can't be serialized")
 add_compile_fail_test(deserialize_raw_pointer compile_fail/deserialize_raw_pointer.cpp
   "raw pointers can't be deserialized")
+add_compile_fail_test(repeated_json_property compile_fail/repeated_json_property.cpp
+  "the member 'value' of 'Twice' has more than one JsonProperty annotation")
+add_compile_fail_test(renamed_duplicate compile_fail/renamed_duplicate.cpp
+  "the JSON property name 'id' is used twice in 'Clash'")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
 

@@ -8,12 +8,11 @@
 #include <string>
 #include <vector>
 
-using reflect_json::Formatting;
-using reflect_json::JsonConvert;
-using reflect_json::JsonException;
+using namespace reflect_json;
 
 struct Address {
-    std::string City;
+    // Annotations change the JSON: this member is written as "City".
+    [[=JsonProperty{.PropertyName = str("City")}]] std::string city;
     std::string Zip;
 };
 
@@ -24,6 +23,8 @@ struct Person {
     std::vector<std::string> Tags;
     Address Home;
     std::optional<std::string> Email;
+    // Never written or read.
+    [[=JsonIgnore{}]] std::string Password = "secret";
 };
 
 int main() {
@@ -32,13 +33,14 @@ int main() {
                      .Age = 36,
                      .Height = 1.70,
                      .Tags = {"math", "engines"},
-                     .Home = {.City = "London", .Zip = "N1"},
-                     .Email = std::nullopt};
+                     .Home = {.city = "London", .Zip = "N1"},
+                     .Email = std::nullopt,
+                     .Password = "hunter2"};
     std::println("SerializeObject:\n{}\n", JsonConvert::SerializeObject(ada));
     std::println("SerializeObject (Indented):\n{}\n", JsonConvert::SerializeObject(ada, Formatting::Indented));
 
     // JSON text to object. Property names match ignoring case, and
-    // properties without a member are skipped.
+    // properties without a member (or for an ignored member) are skipped.
     const auto alan = JsonConvert::DeserializeObject<Person>(R"({
         "name": "Alan",
         "age": 41,
@@ -46,11 +48,11 @@ int main() {
         "tags": ["logic", "computing"],
         "home": { "City": "Manchester", "Zip": "M13" },
         "email": "alan@example.com",
-        "password": "not a member, so skipped"
+        "password": "ignored on input"
     })");
     std::println("DeserializeObject<Person>:");
-    std::println("  Name={} Age={} Height={} City={} Email={}\n", alan.Name, alan.Age, alan.Height, alan.Home.City,
-                 alan.Email.value_or("<none>"));
+    std::println("  Name={} Age={} Height={} City={} Email={} Password={}\n", alan.Name, alan.Age, alan.Height,
+                 alan.Home.city, alan.Email.value_or("<none>"), alan.Password);
 
     // Collections and maps work the same way.
     const std::vector<Person> people{ada, alan};
