@@ -331,6 +331,192 @@ void read_object(JsonReader& reader, T& out) {
     throw_serialization_error(reader, "Unexpected end when deserializing object.");
 }
 
+[[noreturn]] inline void throw_needs_array(const JsonReader& reader, const char* type) {
+    throw_serialization_error(reader, std::string("Cannot deserialize the current JSON object (e.g. {\"name\":\"value\"}) "
+                                                  "into type '") +
+                                          type + "' because the type requires a JSON array (e.g. [1,2,3]) to "
+                                                 "deserialize correctly.");
+}
+
+/// Arrays whose length is part of the type: std::array and C arrays.
+template <typename T>
+concept fixed_size_sequence =
+    std::is_bounded_array_v<T> || (requires { std::tuple_size<T>::value; } && !requires(T t) { t.push_back(t[0]); });
+
+template <typename T>
+using element_type_t = std::remove_cv_t<std::ranges::range_value_t<T>>;
+
+/// Adds an element at the end of a growable sequence, or into a set.
+template <typename C, typename E>
+void append_element(C& container, E&& element) {
+    if constexpr (requires { container.push_back(std::forward<E>(element)); }) {
+        container.push_back(std::forward<E>(element));
+    } else if constexpr (requires { container.insert(std::forward<E>(element)); }) {
+        container.insert(std::forward<E>(element));
+    } else {
+        static_assert(always_false_reading<C>, "reflect_json: this sequence has no push_back or insert to read into");
+    }
+}
+
+/// Reads a JSON array into a sequence. Growable sequences and sets keep
+/// what they hold and get the new elements added; a fixed-size array must
+/// get exactly as many elements as it has.
+template <typename T>
+void read_sequence(JsonReader& reader, T& out) {
+    if (reader.TokenType() != JsonToken::StartArray) {
+        if (reader.TokenType() == JsonToken::StartObject) {
+            throw_needs_array(reader, type_name<T>);
+        }
+        throw_conversion_error<T>(reader);
+    }
+    using E = element_type_t<T>;
+    std::size_t count = 0;
+    while (true) {
+        if (!advance_for<E>(reader)) {
+            throw_serialization_error(reader, "Unexpected end when deserializing array.");
+        }
+        if (reader.TokenType() == JsonToken::EndArray) {
+            break;
+        }
+        if constexpr (fixed_size_sequence<T>) {
+            if (count == std::size(out)) {
+                throw_serialization_error(reader, "Too many values in a JSON array for type '" +
+                                                      std::string(type_name<T>) + "', which holds " +
+                                                      std::to_string(std::size(out)) + ".");
+            }
+            read_current(reader, out[count]);
+        } else {
+            E element{};
+            read_current(reader, element);
+            append_element(out, std::move(element));
+        }
+        ++count;
+    }
+    if constexpr (fixed_size_sequence<T>) {
+        if (count != std::size(out)) {
+            throw_serialization_error(reader, "Too few values in a JSON array for type '" + std::string(type_name<T>) +
+                                                  "', which holds " + std::to_string(std::size(out)) + ": " +
+                                                  std::to_string(count) + ".");
+        }
+    }
+}
+
+/// Converts a property name to a map key: the reverse of how keys are
+/// written.
+template <typename K>
+std::optional<K> key_from_string(std::string_view text) {
+    if constexpr (std::same_as<K, std::string>) {
+        return std::string(text);
+    } else if constexpr (std::same_as<K, bool>) {
+        if (equals_ignoring_ascii_case(text, "true")) {
+            return true;
+        }
+        if (equals_ignoring_ascii_case(text, "false")) {
+            return false;
+        }
+        return std::nullopt;
+    } else if constexpr (std::same_as<K, char>) {
+        return text.size() == 1 ? std::optional<K>(text.front()) : std::nullopt;
+    } else if constexpr (std::is_arithmetic_v<K>) {
+        K value{};
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (text.empty() || result.ec != std::errc() || result.ptr != text.data() + text.size()) {
+            return std::nullopt;
+        }
+        return value;
+    } else if constexpr (std::is_enum_v<K>) {
+        for (const auto& entry : enum_entries<K>) {
+            if (text == entry.name) {
+                return entry.value;
+            }
+        }
+        for (const auto& entry : enum_entries<K>) {
+            if (equals_ignoring_ascii_case(text, entry.name)) {
+                return entry.value;
+            }
+        }
+        if (const auto number = key_from_string<std::underlying_type_t<K>>(text)) {
+            return static_cast<K>(*number);
+        }
+        return std::nullopt;
+    } else {
+        static_assert(always_false_reading<K>, "reflect_json: this map key type can't be read from a JSON property "
+                                               "name");
+    }
+}
+
+/// Reads a JSON object into a map. A key already in the map gets the new
+/// value; the map's other entries stay.
+template <typename T>
+void read_map(JsonReader& reader, T& out) {
+    if (reader.TokenType() != JsonToken::StartObject) {
+        if (reader.TokenType() == JsonToken::StartArray) {
+            throw_serialization_error(reader, std::string("Cannot deserialize the current JSON array (e.g. [1,2,3]) "
+                                                          "into type '") +
+                                                  type_name<T> +
+                                                  "' because the type requires a JSON object (e.g. "
+                                                  "{\"name\":\"value\"}) to deserialize correctly.");
+        }
+        throw_conversion_error<T>(reader);
+    }
+    using K = std::remove_cv_t<typename T::key_type>;
+    using V = typename T::mapped_type;
+    while (read_skipping_comments(reader)) {
+        if (reader.TokenType() == JsonToken::EndObject) {
+            return;
+        }
+        const auto& name = std::get<std::string>(reader.Value());
+        const auto key = key_from_string<K>(name);
+        if (!key) {
+            throw_serialization_error(reader, "Could not convert string '" + name + "' to dictionary key type '" +
+                                                  type_name<K> + "'.");
+        }
+        V value{};
+        read_value(reader, value);
+        if constexpr (requires { out.insert_or_assign(*key, std::move(value)); }) {
+            out.insert_or_assign(*key, std::move(value));
+        } else {
+            out.emplace(*key, std::move(value));
+        }
+    }
+    throw_serialization_error(reader, "Unexpected end when deserializing object.");
+}
+
+template <typename T, std::size_t I>
+void read_tuple_item(JsonReader& reader, T& tuple) {
+    read_value(reader, std::get<I>(tuple));
+}
+
+/// Reads a JSON object with the properties Item1, Item2... into a tuple.
+template <typename T>
+void read_tuple(JsonReader& reader, T& out) {
+    if (reader.TokenType() != JsonToken::StartObject) {
+        throw_conversion_error<T>(reader);
+    }
+    constexpr std::size_t size = std::tuple_size_v<T>;
+    static constexpr auto readers = []<std::size_t... I>(std::index_sequence<I...>) {
+        return std::array<void (*)(JsonReader&, T&), size>{&read_tuple_item<T, I>...};
+    }(std::make_index_sequence<size>());
+    while (read_skipping_comments(reader)) {
+        if (reader.TokenType() == JsonToken::EndObject) {
+            return;
+        }
+        const auto& name = std::get<std::string>(reader.Value());
+        std::size_t index = 0;
+        const bool is_item = name.size() > 4 && equals_ignoring_ascii_case(name.substr(0, 4), "item") &&
+                             key_from_string<std::size_t>(std::string_view(name).substr(4)).transform([&](std::size_t n) {
+                                 index = n;
+                                 return true;
+                             }).value_or(false);
+        if (is_item && index >= 1 && index <= size) {
+            readers[index - 1](reader, out);
+        } else {
+            reader.Skip();
+        }
+    }
+    throw_serialization_error(reader, "Unexpected end when deserializing object.");
+}
+
 /// Converts the reader's current token, and for containers everything up
 /// to their end, into `out`.
 template <typename T>
@@ -345,7 +531,10 @@ void read_current(JsonReader& reader, T& out) {
             out = T();
             return;
         }
-        if constexpr (std::same_as<T, std::optional<V>>) {
+        if (out) {
+            // An existing value is reused and filled in.
+            read_current(reader, *out);
+        } else if constexpr (std::same_as<T, std::optional<V>>) {
             out.emplace();
             read_current(reader, *out);
         } else if constexpr (std::same_as<T, std::shared_ptr<V>>) {
@@ -405,6 +594,12 @@ void read_current(JsonReader& reader, T& out) {
                        reinterpret_cast<const typename T::value_type*>(bytes.data() + bytes.size()));
         } else if constexpr (category == type_category::enumeration) {
             read_enum(reader, out);
+        } else if constexpr (category == type_category::sequence) {
+            read_sequence(reader, out);
+        } else if constexpr (category == type_category::map) {
+            read_map(reader, out);
+        } else if constexpr (category == type_category::tuple) {
+            read_tuple(reader, out);
         } else if constexpr (category == type_category::object) {
             static_assert(std::is_default_constructible_v<T>,
                           "reflect_json: deserializing a class needs a default constructor");

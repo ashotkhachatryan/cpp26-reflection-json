@@ -21,6 +21,7 @@ add_executable(reflect_json_tests
   core/json_token_test.cpp
   core/json_writer_test.cpp
   serialization/contract_test.cpp
+  serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
   serialization/serialize_test.cpp
   serialization/type_category_test.cpp)
