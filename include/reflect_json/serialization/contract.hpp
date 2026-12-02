@@ -120,6 +120,13 @@ struct object_contract {
     static constexpr auto members = std::define_static_array(member_list_of(^^T).members);
 };
 
+/// 0, 1, ... for each member of T. Expanding over indices and looking each
+/// member up in a constexpr variable keeps the consteval-only member list
+/// out of runtime code, which sanitizer builds otherwise reject.
+template <typename T>
+inline constexpr auto member_indices =
+    std::define_static_array(std::views::iota(std::size_t{0}, object_contract<T>::members.size()));
+
 /// Whether a member can be read into: not const and not a reference.
 consteval bool is_writable_member(std::meta::info member) {
     const auto type = std::meta::type_of(member);

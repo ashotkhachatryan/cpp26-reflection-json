@@ -68,6 +68,8 @@ TEST_CASE("strings", "[type_category]") {
     STATIC_REQUIRE(category_of<std::string_view> == type_category::string);
     STATIC_REQUIRE(category_of<const char*> == type_category::string);
     STATIC_REQUIRE(category_of<char> == type_category::string);
+    STATIC_REQUIRE(category_of<char[8]> == type_category::string);
+    STATIC_REQUIRE(category_of<const char[8]> == type_category::string);
     STATIC_REQUIRE(category_of<const std::string> == type_category::string);
 }
 

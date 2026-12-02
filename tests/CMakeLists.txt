@@ -21,6 +21,7 @@ add_executable(reflect_json_tests
   core/json_token_test.cpp
   core/json_writer_test.cpp
   serialization/contract_test.cpp
+  serialization/serialize_test.cpp
   serialization/type_category_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE
   reflect_json::reflect_json reflect_json_warnings Catch2::Catch2WithMain)
@@ -37,3 +38,7 @@ add_compile_fail_test(compiles_cleanly compile_fail/compiles_cleanly.cpp
   "error:" WILL_COMPILE)
 add_compile_fail_test(duplicate_property_name compile_fail/duplicate_property_name.cpp
   "the JSON property name 'id' is used twice in 'Both'")
+add_compile_fail_test(unsupported_type compile_fail/unsupported_type.cpp
+  "this type can't be serialized")
+add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
+  "this map key type can't be written as a JSON property name")

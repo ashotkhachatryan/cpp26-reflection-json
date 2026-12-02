@@ -1,8 +1,9 @@
-// Text for floating-point numbers. Internal to the core library.
+// Text for floating-point numbers. An implementation detail of the library.
 #pragma once
 
 #include <array>
 #include <charconv>
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <system_error>
@@ -13,9 +14,10 @@ namespace reflect_json::detail {
 // fixed notation unless the decimal exponent is below -4 or above the
 // larger of the digit count and `precision` (15 for double, 7 for float);
 // then `d.dddE+XX` with at least two exponent digits. Whole numbers keep
-// a `.0`. NaN and the infinities give `NaN`, `Infinity` and `-Infinity`.
+// a `.0` unless `keep_decimal_point` is false. NaN and the infinities give
+// `NaN`, `Infinity` and `-Infinity`.
 template <typename T>
-std::string format_float(T value, int precision) {
+std::string format_float(T value, int precision, bool keep_decimal_point = true) {
     if (std::isnan(value)) {
         return "NaN";
     }
@@ -49,7 +51,9 @@ std::string format_float(T value, int precision) {
         } else if (scale >= count) {
             out += digits;
             out.append(static_cast<std::size_t>(scale - count), '0');
-            out += ".0";
+            if (keep_decimal_point) {
+                out += ".0";
+            }
         } else {
             out += digits.substr(0, static_cast<std::size_t>(scale));
             out += '.';
@@ -71,7 +75,11 @@ std::string format_float(T value, int precision) {
     return out;
 }
 
-inline std::string format_double(double value) { return format_float(value, 15); }
-inline std::string format_single(float value) { return format_float(value, 7); }
+inline std::string format_double(double value, bool keep_decimal_point = true) {
+    return format_float(value, 15, keep_decimal_point);
+}
+inline std::string format_single(float value, bool keep_decimal_point = true) {
+    return format_float(value, 7, keep_decimal_point);
+}
 
 } // namespace reflect_json::detail

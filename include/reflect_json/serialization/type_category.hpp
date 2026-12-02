@@ -25,7 +25,7 @@ enum class type_category {
     nullable,   ///< std::optional, smart pointers and pointers: null or the value.
     sequence,   ///< A range of values, such as std::vector, std::set or std::array: an array.
     map,        ///< A range of key-value pairs, such as std::map: an object.
-    tuple,      ///< std::pair, std::tuple and other tuple-like types: an array.
+    tuple,      ///< std::pair, std::tuple and other tuple-like types: an object with Item1, Item2...
     object,     ///< Any other class: an object with a property per member.
     unsupported,///< None of the above, such as a union or a function.
 };
@@ -70,10 +70,12 @@ concept json_primitive = std::same_as<T, bool> || std::same_as<T, BigInteger> ||
                          (std::integral<T> && !detail::is_char_type<T> && !std::same_as<T, wchar_t> &&
                           !std::same_as<T, char16_t> && !std::same_as<T, char32_t>);
 
-/// Text: std::string, std::string_view, a C string or a single char.
+/// Text: std::string, std::string_view, a C string, a char array (up to its
+/// first NUL) or a single char.
 template <typename T>
 concept json_string = std::same_as<T, std::string> || std::same_as<T, std::string_view> ||
-                      std::same_as<T, const char*> || std::same_as<T, char*> || std::same_as<T, char>;
+                      std::same_as<T, const char*> || std::same_as<T, char*> || std::same_as<T, char> ||
+                      (std::is_bounded_array_v<T> && std::same_as<std::remove_cv_t<std::remove_extent_t<T>>, char>);
 
 /// A vector of bytes, written as base64.
 template <typename T>

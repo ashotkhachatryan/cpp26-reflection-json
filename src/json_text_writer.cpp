@@ -1,7 +1,8 @@
 #include <reflect_json/core/json_text_writer.hpp>
 
+#include <reflect_json/core/detail/float_format.hpp>
+
 #include "base64.hpp"
-#include "float_format.hpp"
 #include "utf8.hpp"
 
 #include <algorithm>
