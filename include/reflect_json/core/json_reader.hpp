@@ -63,6 +63,14 @@ public:
     /// Changes the state to Closed and clears the current token.
     virtual void Close();
 
+    /// Skips the children of the current token.
+    ///
+    /// On a PropertyName, first reads onto the property's value. If the
+    /// current token then starts an object, array or constructor, reads until
+    /// its matching end token, which becomes the current token. On any other
+    /// token, and before the first Read(), does nothing.
+    void Skip();
+
     /// The type of the current token.
     [[nodiscard]] JsonToken TokenType() const noexcept { return token_type_; }
 

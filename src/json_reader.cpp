@@ -25,6 +25,17 @@ void JsonReader::Close() {
     value_ = std::monostate{};
 }
 
+void JsonReader::Skip() {
+    if (token_type_ == JsonToken::PropertyName) {
+        Read();
+    }
+    if (detail::is_start_token(token_type_)) {
+        const int depth = Depth();
+        while (Read() && depth < Depth()) {
+        }
+    }
+}
+
 const std::type_info& JsonReader::ValueType() const noexcept {
     return std::visit(
         []<typename V>(const V&) -> const std::type_info& {

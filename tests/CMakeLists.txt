@@ -3,6 +3,7 @@ add_executable(reflect_json_tests
   core/big_integer_test.cpp
   core/exceptions_test.cpp
   core/json_position_test.cpp
+  core/json_reader_skip_test.cpp
   core/json_reader_test.cpp
   core/json_text_reader_test.cpp
   core/json_text_reader_errors_test.cpp
