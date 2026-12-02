@@ -27,7 +27,8 @@ add_library(reflect_json_core
   src/json_text_reader.cpp
   src/json_text_writer.cpp
   src/json_writer.cpp
-  src/jtoken.cpp)
+  src/jtoken.cpp
+  src/jtoken_load.cpp)
 add_library(reflect_json::core ALIAS reflect_json_core)
 target_include_directories(reflect_json_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

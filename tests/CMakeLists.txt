@@ -21,6 +21,7 @@ add_executable(reflect_json_tests
   core/json_token_test.cpp
   core/json_writer_test.cpp
   dom/jtoken_test.cpp
+  dom/jtoken_parse_test.cpp
   converters/string_enum_converter_test.cpp
   serialization/annotations_test.cpp
   serialization/constructor_test.cpp

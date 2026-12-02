@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/json_reader.hpp>
 
 #include <concepts>
 #include <cstddef>
@@ -43,7 +44,41 @@ enum class JTokenType {
 /// The name of a JTokenType, such as "Object".
 [[nodiscard]] std::string ToString(JTokenType type);
 
+/// Whether loading keeps comments.
+enum class CommentHandling {
+    /// Comments are skipped.
+    Ignore,
+    /// Comments become JValue comments where a value may go (an array, or
+    /// the top level); in objects they are skipped.
+    Load,
+};
+
+/// Whether loading records each node's line and position.
+enum class LineInfoHandling { Ignore, Load };
+
+/// What loading does with a property whose name an object already has.
+enum class DuplicatePropertyNameHandling {
+    /// The later property replaces the earlier one, in its place.
+    Replace,
+    /// The later property is skipped.
+    Ignore,
+    /// Loading throws JsonReaderException.
+    Error,
+};
+
+/// How JSON is loaded into nodes.
+struct JsonLoadSettings {
+    reflect_json::CommentHandling CommentHandling = reflect_json::CommentHandling::Ignore;
+    reflect_json::LineInfoHandling LineInfoHandling = reflect_json::LineInfoHandling::Load;
+    reflect_json::DuplicatePropertyNameHandling DuplicatePropertyNameHandling =
+        reflect_json::DuplicatePropertyNameHandling::Replace;
+};
+
 class JContainer;
+
+namespace detail {
+class token_loader;
+}
 
 /// A node of a JSON document: an object, array, property or value.
 ///
@@ -71,17 +106,38 @@ public:
     /// A copy of this node and everything below it, without a parent.
     [[nodiscard]] std::unique_ptr<JToken> DeepClone() const { return clone(); }
 
+    /// Whether the node knows where it was in the JSON it was loaded from.
+    [[nodiscard]] bool HasLineInfo() const noexcept { return line_number_ > 0; }
+    /// The 1-based line it started on, or 0.
+    [[nodiscard]] int LineNumber() const noexcept { return line_number_; }
+    /// The position on that line, or 0.
+    [[nodiscard]] int LinePosition() const noexcept { return line_position_; }
+
+    /// Loads a node from `reader`: the value at its current token, or at
+    /// the next one if it hasn't started. Throws JsonReaderException.
+    [[nodiscard]] static std::unique_ptr<JToken> Load(JsonReader& reader, const JsonLoadSettings& settings = {});
+    /// The same as Load.
+    [[nodiscard]] static std::unique_ptr<JToken> ReadFrom(JsonReader& reader,
+                                                          const JsonLoadSettings& settings = {}) {
+        return Load(reader, settings);
+    }
+    /// Parses JSON text. Anything but comments after the value throws
+    /// JsonReaderException.
+    [[nodiscard]] static std::unique_ptr<JToken> Parse(std::string_view json, const JsonLoadSettings& settings = {});
+
 protected:
     JToken() = default;
     /// A copy has no parent.
-    JToken(const JToken&) noexcept {}
-    JToken(JToken&&) noexcept {}
+    JToken(const JToken& other) noexcept
+        : line_number_(other.line_number_), line_position_(other.line_position_) {}
+    JToken(JToken&& other) noexcept : line_number_(other.line_number_), line_position_(other.line_position_) {}
     /// Assignment keeps the node's place in its document.
     JToken& operator=(const JToken&) noexcept { return *this; }
     JToken& operator=(JToken&&) noexcept { return *this; }
 
 private:
     friend class JContainer;
+    friend class detail::token_loader;
 
     /// A deep copy, of the same dynamic type.
     [[nodiscard]] virtual std::unique_ptr<JToken> clone() const = 0;
@@ -89,6 +145,8 @@ private:
     [[nodiscard]] virtual std::unique_ptr<JToken> move_out() = 0;
 
     JContainer* parent_ = nullptr;
+    int line_number_ = 0;
+    int line_position_ = 0;
 };
 
 /// The value a JValue holds. Null, undefined, comments and strings are
@@ -165,6 +223,7 @@ public:
     }
 
 protected:
+    friend class detail::token_loader;
     JValue(JTokenType type, JValueData value) noexcept : type_(type), value_(std::move(value)) {}
 
 private:
@@ -278,6 +337,8 @@ protected:
     [[nodiscard]] virtual std::string_view class_name() const noexcept = 0;
 
 private:
+    friend class detail::token_loader;
+
     void adopt_all() noexcept;
 
     storage children_;
@@ -348,6 +409,12 @@ public:
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Array; }
 
+    /// Loads an array from `reader`, which must be on (or before) its
+    /// start. Throws JsonReaderException.
+    [[nodiscard]] static JArray Load(JsonReader& reader, const JsonLoadSettings& settings = {});
+    /// Parses JSON text holding an array.
+    [[nodiscard]] static JArray Parse(std::string_view json, const JsonLoadSettings& settings = {});
+
     /// The item at `index`. Throws std::out_of_range past the end.
     [[nodiscard]] JToken& operator[](std::size_t index);
     [[nodiscard]] const JToken& operator[](std::size_t index) const;
@@ -383,6 +450,12 @@ public:
     ~JObject() override = default;
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Object; }
+
+    /// Loads an object from `reader`, which must be on (or before) its
+    /// start. Throws JsonReaderException.
+    [[nodiscard]] static JObject Load(JsonReader& reader, const JsonLoadSettings& settings = {});
+    /// Parses JSON text holding an object.
+    [[nodiscard]] static JObject Parse(std::string_view json, const JsonLoadSettings& settings = {});
 
     /// Adds a property. Throws std::invalid_argument if one with the same
     /// name exists.
@@ -427,6 +500,11 @@ private:
     /// Add only takes properties, so any child is one.
     void validate(const JToken&) const override {}
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JObject"; }
+
+    friend class detail::token_loader;
+
+    /// Puts `property` in the place of the property at `index`.
+    void replace_property(std::size_t index, std::unique_ptr<JToken> property);
 
     std::unordered_map<std::string, JProperty*, name_hash, std::equal_to<>> index_;
 };
