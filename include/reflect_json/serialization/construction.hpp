@@ -193,7 +193,7 @@ std::size_t find_parameter(std::string_view name) {
 template <typename T, std::size_t I>
 void read_parameter(JsonReader& reader, parameter_values_t<T>& values, const serialization_context& context) {
     using P = parameter_type_t<T, I>;
-    if (!advance_for<P>(reader)) {
+    if (!advance_for<P>(reader, context)) {
         throw_serialization_error(reader, "Unexpected end when deserializing value.");
     }
     const JsonToken token = reader.TokenType();
@@ -330,6 +330,14 @@ T create_value(JsonReader& reader, const serialization_context& context) {
         const JsonConverter<T>& converter = type_converter<T>();
         if (converter.CanRead()) {
             return converter.ReadJson(reader, nullptr, serializer_of(context));
+        }
+    } else if constexpr (std::is_default_constructible_v<T>) {
+        // Converters from the settings read into a value-initialized T.
+        if (const JsonConverter<>* converter = runtime_converter<T>(context);
+            converter != nullptr && converter->CanRead()) {
+            T value{};
+            converter->read_untyped(reader, &value, false, typeid(T), serializer_of(context));
+            return value;
         }
     }
     if constexpr (category_of<T> == type_category::object) {

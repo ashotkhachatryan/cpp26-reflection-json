@@ -2,12 +2,53 @@
 // the serializer.
 #pragma once
 
+#include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
+
+#include <optional>
+#include <string>
+#include <typeinfo>
 
 namespace reflect_json {
 
 class JsonSerializer;
+
+template <typename T = void>
+class JsonConverter;
+
+/// The base of every converter, as the serializer's Converters list holds
+/// them: it says which types it converts, and reads and writes them
+/// through untyped pointers. Derive from JsonConverter<T> rather than from
+/// this.
+template <>
+class JsonConverter<void> {
+public:
+    JsonConverter() = default;
+    JsonConverter(const JsonConverter&) = default;
+    JsonConverter& operator=(const JsonConverter&) = default;
+    virtual ~JsonConverter() = default;
+
+    /// Whether this converter reads and writes values of `objectType`.
+    [[nodiscard]] virtual bool CanConvert(const std::type_info& objectType) const = 0;
+
+    /// Whether reading uses this converter. The default is true.
+    [[nodiscard]] virtual bool CanRead() const { return true; }
+
+    /// Whether writing uses this converter. The default is true.
+    [[nodiscard]] virtual bool CanWrite() const { return true; }
+
+    /// Writes `*value`, an `objectType` for which CanConvert is true. Used by
+    /// the serializer.
+    virtual void write_untyped(JsonWriter& writer, const void* value, const std::type_info& objectType,
+                               const JsonSerializer& serializer) const = 0;
+
+    /// Reads into `*value`, an `objectType` for which CanConvert is true.
+    /// `existing` says whether `*value` is a value being populated or one
+    /// just created for the result. Used by the serializer.
+    virtual void read_untyped(JsonReader& reader, void* value, bool existing, const std::type_info& objectType,
+                              const JsonSerializer& serializer) const = 0;
+};
 
 /// Reads and writes the JSON for a T, in place of the serializer's own
 /// rules. Derive from it, override WriteJson and ReadJson, and attach it
@@ -16,13 +57,12 @@ class JsonSerializer;
 /// Both functions get the serializer, so they can hand parts of the value
 /// back to it: `serializer.Serialize(writer, part)` and
 /// `serializer.Deserialize<Part>(reader)`.
-template <typename T = void>
-class JsonConverter {
+///
+/// A converter in JsonSerializerSettings::Converters converts every T in
+/// the value, unless a member or the type has a converter of its own.
+template <typename T>
+class JsonConverter : public JsonConverter<void> {
 public:
-    JsonConverter() = default;
-    JsonConverter(const JsonConverter&) = default;
-    JsonConverter& operator=(const JsonConverter&) = default;
-    virtual ~JsonConverter() = default;
 
     /// Writes `value` to `writer`. For a property, the name is written
     /// already; write exactly one value.
@@ -34,13 +74,41 @@ public:
     /// holds now; otherwise it is null.
     virtual T ReadJson(JsonReader& reader, const T* existingValue, const JsonSerializer& serializer) const = 0;
 
-    /// Whether ReadJson is used; if false, the serializer reads the value
-    /// itself. The default is true.
-    [[nodiscard]] virtual bool CanRead() const { return true; }
+    /// True for T. Override it to convert fewer types.
+    [[nodiscard]] bool CanConvert(const std::type_info& objectType) const override { return objectType == typeid(T); }
 
-    /// Whether WriteJson is used; if false, the serializer writes the value
-    /// itself. The default is true.
-    [[nodiscard]] virtual bool CanWrite() const { return true; }
+    void write_untyped(JsonWriter& writer, const void* value, const std::type_info& objectType,
+                       const JsonSerializer& serializer) const final {
+        check_type(objectType);
+        WriteJson(writer, *static_cast<const T*>(value), serializer);
+    }
+
+// GCC's speculative devirtualization can pair this function with a call
+// site for another type and then warn that the access is out of bounds,
+// on a path check_type rules out.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
+    void read_untyped(JsonReader& reader, void* value, bool existing, const std::type_info& objectType,
+                      const JsonSerializer& serializer) const final {
+        check_type(objectType);
+        T& target = *static_cast<T*>(value);
+        target = ReadJson(reader, existing ? &target : nullptr, serializer);
+    }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
+private:
+    /// A JsonConverter<T> only reads and writes T, whatever CanConvert says.
+    static void check_type(const std::type_info& objectType) {
+        if (objectType != typeid(T)) {
+            throw JsonSerializationException::Create(
+                std::string("A JsonConverter<T> was asked to convert another type: ") + objectType.name(), "",
+                std::nullopt);
+        }
+    }
 };
 
 /// Attaches a converter to a type or member: `[[=JsonConverterAttribute<X>{}]]`.

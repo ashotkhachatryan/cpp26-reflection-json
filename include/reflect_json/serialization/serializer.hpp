@@ -168,6 +168,10 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
             converter.WriteJson(writer, value, serializer_of(context));
             return;
         }
+    } else if (const JsonConverter<>* converter = runtime_converter<T>(context);
+               converter != nullptr && converter->CanWrite()) {
+        converter->write_untyped(writer, &value, typeid(T), serializer_of(context));
+        return;
     }
     if constexpr (std::is_bounded_array_v<T> && category == type_category::string) {
         // Up to the first NUL, and never past the end of the array.
@@ -286,6 +290,12 @@ public:
 
     /// Whether Deserialize throws if anything but comments follows the
     /// value. The default is false.
+    /// The converters for the types they convert, checked in order.
+    [[nodiscard]] std::vector<std::shared_ptr<const JsonConverter<>>>& Converters() noexcept { return converters_; }
+    [[nodiscard]] const std::vector<std::shared_ptr<const JsonConverter<>>>& Converters() const noexcept {
+        return converters_;
+    }
+
     [[nodiscard]] bool CheckAdditionalContent() const noexcept { return check_additional_content_.value_or(false); }
     void CheckAdditionalContent(bool value) noexcept { check_additional_content_ = value; }
 
@@ -388,12 +398,14 @@ private:
         if (settings.MissingMemberHandling) {
             missing_member_handling_ = *settings.MissingMemberHandling;
         }
+        converters_.insert(converters_.begin(), settings.Converters.begin(), settings.Converters.end());
     }
 
     /// The settings as the read and write functions see them, with the
     /// serializer converters get.
     [[nodiscard]] detail::serialization_context context(const JsonSerializer* for_converters) const noexcept {
         return {.serializer = for_converters,
+                .converters = converters_.empty() ? nullptr : &converters_,
                 .null_value_handling = null_value_handling_,
                 .default_value_handling = default_value_handling_,
                 .missing_member_handling = missing_member_handling_};
@@ -403,7 +415,7 @@ private:
     [[nodiscard]] T deserialize_value(JsonReader& reader) const {
         const JsonSerializer inner = for_converters();
         const detail::serialization_context context = this->context(&inner);
-        if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader)) {
+        if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader, context)) {
             if constexpr (category_of<T> == type_category::nullable) {
                 return T{};
             } else {
@@ -455,6 +467,7 @@ private:
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
+    std::vector<std::shared_ptr<const JsonConverter<>>> converters_;
 };
 
 inline const JsonSerializer& detail::default_serializer() {

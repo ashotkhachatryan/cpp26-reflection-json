@@ -3,10 +3,13 @@
 
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/serialization/setting.hpp>
+#include <reflect_json/serialization/json_converter.hpp>
 #include <reflect_json/serialization/setting_enums.hpp>
 
 #include <functional>
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace reflect_json {
 
@@ -41,6 +44,11 @@ struct JsonSerializerSettings {
     /// What happens to a JSON property that matches no member. Unset means
     /// MissingMemberHandling::Ignore. A class's JsonObject setting wins.
     std::optional<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
+
+    /// Converters for the types they convert (see JsonConverter::CanConvert),
+    /// checked in order. A member's or a type's own converter wins. These
+    /// come before the converters in DefaultSettings().
+    std::vector<std::shared_ptr<const JsonConverter<>>> Converters = {};
 };
 
 class JsonSerializer;
@@ -52,10 +60,26 @@ namespace detail {
 struct serialization_context {
     /// The serializer converters get, if the call has one.
     const JsonSerializer* serializer = nullptr;
+    /// The serializer's Converters, if any.
+    const std::vector<std::shared_ptr<const JsonConverter<>>>* converters = nullptr;
     reflect_json::NullValueHandling null_value_handling = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling = reflect_json::MissingMemberHandling::Ignore;
 };
+
+/// The first of the call's converters that converts T, if any.
+template <typename T>
+const JsonConverter<>* runtime_converter(const serialization_context& context) {
+    if (context.converters == nullptr) {
+        return nullptr;
+    }
+    for (const auto& converter : *context.converters) {
+        if (converter != nullptr && converter->CanConvert(typeid(T))) {
+            return converter.get();
+        }
+    }
+    return nullptr;
+}
 
 /// Whether `value` includes `flag` (Ignore or Populate).
 constexpr bool has_flag(DefaultValueHandling value, DefaultValueHandling flag) noexcept {

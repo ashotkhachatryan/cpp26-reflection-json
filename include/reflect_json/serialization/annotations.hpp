@@ -197,12 +197,14 @@ const JsonConverter<T>& converter_from() {
     using Converter = typename converter_of<Attribute>::type;
     if constexpr (std::derived_from<Converter, JsonConverter<T>>) {
         return converter_of<Attribute>::instance();
+    } else if constexpr (converts_generically<Converter, T>) {
+        static const generic_converter<T, Converter> adapter(converter_of<Attribute>::instance());
+        return adapter;
     } else {
         static_assert(converts_generically<Converter, T>,
                       "reflect_json: a converter annotation names a converter that can't convert the type it is "
                       "attached to (it must derive from JsonConverter<T>, or have WriteJson<T> and ReadJson<T>)");
-        static const generic_converter<T, Converter> adapter(converter_of<Attribute>::instance());
-        return adapter;
+        return converter_of<Attribute>::instance();
     }
 }
 
