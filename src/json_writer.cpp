@@ -85,6 +85,12 @@ void JsonWriter::WriteUndefined() { InternalWriteValue(JsonToken::Undefined); }
 void JsonWriter::WriteComment(std::optional<std::string_view>) { auto_complete(JsonToken::Comment); }
 void JsonWriter::WriteRaw(std::string_view) {}
 
+void JsonWriter::WriteWhitespace(std::string_view ws) {
+    if (ws.find_first_not_of(" \t\r\n") != std::string_view::npos) {
+        throw create_exception("Only white space characters should be used.");
+    }
+}
+
 void JsonWriter::WriteValue(bool) { InternalWriteValue(JsonToken::Boolean); }
 void JsonWriter::WriteValue(char) { InternalWriteValue(JsonToken::String); }
 void JsonWriter::WriteValue(std::int64_t) { InternalWriteValue(JsonToken::Integer); }

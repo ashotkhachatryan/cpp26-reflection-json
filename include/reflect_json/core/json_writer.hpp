@@ -92,6 +92,10 @@ public:
     /// a value had been written.
     virtual void WriteRawValue(std::string_view json);
 
+    /// Writes whitespace as it is. Throws JsonWriterException if `ws` has
+    /// anything but spaces, tabs, carriage returns and line feeds.
+    virtual void WriteWhitespace(std::string_view ws);
+
     /// Writes a boolean value.
     virtual void WriteValue(bool value);
     /// Writes a single character as a string value.

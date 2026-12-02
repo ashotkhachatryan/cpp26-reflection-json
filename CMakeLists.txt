@@ -25,6 +25,7 @@ add_library(reflect_json_core
   src/json_position.cpp
   src/json_reader.cpp
   src/json_text_reader.cpp
+  src/json_text_writer.cpp
   src/json_writer.cpp)
 add_library(reflect_json::core ALIAS reflect_json_core)
 target_include_directories(reflect_json_core PUBLIC

@@ -1,6 +1,7 @@
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include "double_parsing.hpp"
+#include "utf8.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -13,6 +14,11 @@ namespace reflect_json {
 
 namespace {
 
+using detail::append_utf8;
+using detail::check_utf8;
+using detail::is_high_surrogate;
+using detail::is_low_surrogate;
+
 // The name of a state Read() can't continue from.
 std::string_view stopped_state_name(JsonReader::State state) noexcept {
     switch (state) {
@@ -24,27 +30,6 @@ std::string_view stopped_state_name(JsonReader::State state) noexcept {
 
 constexpr char32_t replacement_character = 0xFFFD;
 
-bool is_high_surrogate(char32_t c) noexcept { return c >= 0xD800 && c <= 0xDBFF; }
-bool is_low_surrogate(char32_t c) noexcept { return c >= 0xDC00 && c <= 0xDFFF; }
-
-// Appends a code point (never a surrogate) as UTF-8.
-void append_utf8(std::string& out, char32_t c) {
-    if (c < 0x80) {
-        out += static_cast<char>(c);
-    } else if (c < 0x800) {
-        out += static_cast<char>(0xC0 | (c >> 6));
-        out += static_cast<char>(0x80 | (c & 0x3F));
-    } else if (c < 0x10000) {
-        out += static_cast<char>(0xE0 | (c >> 12));
-        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (c & 0x3F));
-    } else {
-        out += static_cast<char>(0xF0 | (c >> 18));
-        out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
-        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (c & 0x3F));
-    }
-}
 
 int hex_digit(char c) noexcept {
     if (c >= '0' && c <= '9') return c - '0';
@@ -117,48 +102,6 @@ number_kind classify_number(std::string_view text) noexcept {
     return text.empty() ? kind : number_kind::invalid;
 }
 
-struct utf8_sequence {
-    std::size_t length; // bytes in the character, or in the bad part if !valid
-    bool valid;
-};
-
-// Checks the UTF-8 sequence at `pos` against Unicode's well-formed table
-// (Table 3-7). An invalid sequence's length is its maximal subpart: the lead
-// byte and the continuation bytes that fit, never less than 1.
-utf8_sequence check_utf8(std::string_view text, std::size_t pos) noexcept {
-    const auto lead = static_cast<unsigned char>(text[pos]);
-    if (lead < 0x80) {
-        return {1, true};
-    }
-    std::size_t continuation = 0;
-    unsigned char low = 0x80;  // allowed range of the second byte
-    unsigned char high = 0xBF;
-    if (lead >= 0xC2 && lead <= 0xDF) {
-        continuation = 1;
-    } else if (lead >= 0xE0 && lead <= 0xEF) {
-        continuation = 2;
-        if (lead == 0xE0) low = 0xA0;  // no overlong forms
-        if (lead == 0xED) high = 0x9F; // no surrogates
-    } else if (lead >= 0xF0 && lead <= 0xF4) {
-        continuation = 3;
-        if (lead == 0xF0) low = 0x90;  // no overlong forms
-        if (lead == 0xF4) high = 0x8F; // nothing above U+10FFFF
-    } else {
-        return {1, false};
-    }
-    for (std::size_t i = 1; i <= continuation; ++i) {
-        if (pos + i >= text.size()) {
-            return {i, false};
-        }
-        const auto byte = static_cast<unsigned char>(text[pos + i]);
-        if (byte < low || byte > high) {
-            return {i, false};
-        }
-        low = 0x80;
-        high = 0xBF;
-    }
-    return {continuation + 1, true};
-}
 
 } // namespace
 

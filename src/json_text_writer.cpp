@@ -1,0 +1,249 @@
+#include <reflect_json/core/json_text_writer.hpp>
+
+#include "base64.hpp"
+#include "utf8.hpp"
+
+#include <array>
+#include <charconv>
+#include <exception>
+#include <ostream>
+
+namespace reflect_json {
+
+namespace {
+
+constexpr char quote_char = '"';
+
+// The escape for an ASCII character, or empty when it is written as it is.
+std::string_view ascii_escape(unsigned char c, std::array<char, 6>& buffer) noexcept {
+    switch (c) {
+    case '\t': return "\\t";
+    case '\n': return "\\n";
+    case '\r': return "\\r";
+    case '\f': return "\\f";
+    case '\b': return "\\b";
+    case '\\': return "\\\\";
+    case '"': return "\\\"";
+    default: break;
+    }
+    if (c >= 0x20) {
+        return {};
+    }
+    constexpr std::string_view hex = "0123456789abcdef";
+    buffer = {'\\', 'u', '0', '0', hex[c >> 4], hex[c & 15]};
+    return {buffer.data(), buffer.size()};
+}
+
+} // namespace
+
+JsonTextWriter::JsonTextWriter(std::string& output) noexcept
+    : string_(&output), uncaught_exceptions_(std::uncaught_exceptions()) {}
+
+JsonTextWriter::JsonTextWriter(std::ostream& output) noexcept
+    : stream_(&output), uncaught_exceptions_(std::uncaught_exceptions()) {}
+
+JsonTextWriter::JsonTextWriter(JsonTextWriter&& other) noexcept
+    : JsonWriter(std::move(other)), string_(other.string_), stream_(other.stream_),
+      uncaught_exceptions_(std::uncaught_exceptions()) {
+    other.string_ = nullptr;
+    other.stream_ = nullptr;
+}
+
+JsonTextWriter::~JsonTextWriter() {
+    const bool has_output = string_ != nullptr || stream_ != nullptr;
+    if (!has_output || WriteState() == reflect_json::WriteState::Closed ||
+        std::uncaught_exceptions() > uncaught_exceptions_) {
+        return;
+    }
+    try {
+        Close();
+    } catch (...) {
+        // A destructor must not throw; the output stays as it is.
+    }
+}
+
+void JsonTextWriter::Flush() {
+    if (stream_ != nullptr) {
+        stream_->flush();
+    }
+}
+
+void JsonTextWriter::Close() {
+    JsonWriter::Close();
+    Flush();
+}
+
+void JsonTextWriter::WriteStartObject() {
+    JsonWriter::WriteStartObject();
+    write('{');
+}
+
+void JsonTextWriter::WriteStartArray() {
+    JsonWriter::WriteStartArray();
+    write('[');
+}
+
+void JsonTextWriter::WriteStartConstructor(std::string_view name) {
+    JsonWriter::WriteStartConstructor(name);
+    write("new ");
+    write(name);
+    write('(');
+}
+
+void JsonTextWriter::WritePropertyName(std::string_view name) {
+    JsonWriter::WritePropertyName(name);
+    write_escaped(name);
+    write(':');
+}
+
+void JsonTextWriter::WriteNull() {
+    JsonWriter::WriteNull();
+    write("null");
+}
+
+void JsonTextWriter::WriteUndefined() {
+    JsonWriter::WriteUndefined();
+    write("undefined");
+}
+
+void JsonTextWriter::WriteComment(std::optional<std::string_view> text) {
+    JsonWriter::WriteComment(text);
+    const std::string_view body = text.value_or("");
+    if (body.find("*/") == std::string_view::npos) {
+        write("/*");
+        write(body);
+        write("*/");
+        return;
+    }
+    // A block comment can't hold "*/", so each line becomes a line comment.
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t end = body.find('\n', start);
+        write("//");
+        write(body.substr(start, end - start));
+        write('\n');
+        if (end == std::string_view::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+}
+
+void JsonTextWriter::WriteRaw(std::string_view json) {
+    JsonWriter::WriteRaw(json);
+    write(json);
+}
+
+void JsonTextWriter::WriteWhitespace(std::string_view ws) {
+    JsonWriter::WriteWhitespace(ws);
+    write(ws);
+}
+
+void JsonTextWriter::WriteValue(bool value) {
+    JsonWriter::WriteValue(value);
+    write(value ? "true" : "false");
+}
+
+void JsonTextWriter::WriteValue(char value) {
+    JsonWriter::WriteValue(value);
+    write_escaped(std::string_view(&value, 1));
+}
+
+void JsonTextWriter::WriteValue(std::int64_t value) {
+    JsonWriter::WriteValue(value);
+    std::array<char, 24> buffer{};
+    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+    write(std::string_view(buffer.data(), result.ptr));
+}
+
+void JsonTextWriter::WriteValue(std::uint64_t value) {
+    JsonWriter::WriteValue(value);
+    std::array<char, 24> buffer{};
+    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+    write(std::string_view(buffer.data(), result.ptr));
+}
+
+void JsonTextWriter::WriteValue(std::string_view value) {
+    JsonWriter::WriteValue(value);
+    write_escaped(value);
+}
+
+void JsonTextWriter::WriteValue(const BigInteger& value) {
+    JsonWriter::WriteValue(value);
+    write(value.ToString());
+}
+
+void JsonTextWriter::WriteValue(std::span<const std::uint8_t> value) {
+    JsonWriter::WriteValue(value);
+    std::string text;
+    text.reserve((value.size() + 2) / 3 * 4 + 2);
+    text += quote_char;
+    detail::encode_base64(value, text);
+    text += quote_char;
+    write(text);
+}
+
+void JsonTextWriter::WriteEnd(JsonToken token) {
+    switch (token) {
+    case JsonToken::EndObject: write('}'); break;
+    case JsonToken::EndArray: write(']'); break;
+    default: write(')'); break;
+    }
+}
+
+void JsonTextWriter::WriteValueDelimiter() { write(','); }
+void JsonTextWriter::WriteIndentSpace() { write(' '); }
+
+void JsonTextWriter::write(std::string_view text) {
+    if (string_ != nullptr) {
+        string_->append(text);
+    } else {
+        stream_->write(text.data(), static_cast<std::streamsize>(text.size()));
+    }
+}
+
+void JsonTextWriter::write(char c) {
+    if (string_ != nullptr) {
+        string_->push_back(c);
+    } else {
+        stream_->put(c);
+    }
+}
+
+void JsonTextWriter::write_escaped(std::string_view text) {
+    // Runs of characters that need no escape are written in one piece.
+    write(quote_char);
+    std::size_t run_start = 0;
+    std::size_t pos = 0;
+    std::array<char, 6> buffer{};
+    while (pos < text.size()) {
+        const auto c = static_cast<unsigned char>(text[pos]);
+        std::string_view escape;
+        std::size_t length = 1;
+        if (c < 0x80) {
+            escape = ascii_escape(c, buffer);
+        } else {
+            const auto sequence = detail::check_utf8(text, pos);
+            if (!sequence.valid) {
+                throw JsonWriterException::Create("Invalid UTF-8 in string.", Path());
+            }
+            length = sequence.length;
+            switch (detail::decode_utf8(text, pos, length)) {
+            case 0x85: escape = "\\u0085"; break;
+            case 0x2028: escape = "\\u2028"; break;
+            case 0x2029: escape = "\\u2029"; break;
+            default: break;
+            }
+        }
+        if (!escape.empty()) {
+            write(text.substr(run_start, pos - run_start));
+            write(escape);
+            run_start = pos + length;
+        }
+        pos += length;
+    }
+    write(text.substr(run_start));
+    write(quote_char);
+}
+
+} // namespace reflect_json

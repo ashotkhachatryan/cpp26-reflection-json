@@ -4,10 +4,36 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace reflect_json::detail {
+
+// Appends `bytes` as base64 with padding.
+inline void encode_base64(std::span<const std::uint8_t> bytes, std::string& out) {
+    constexpr std::string_view digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::size_t i = 0;
+    for (; i + 3 <= bytes.size(); i += 3) {
+        const std::uint32_t group = (std::uint32_t{bytes[i]} << 16) | (std::uint32_t{bytes[i + 1]} << 8) | bytes[i + 2];
+        out += digits[(group >> 18) & 63];
+        out += digits[(group >> 12) & 63];
+        out += digits[(group >> 6) & 63];
+        out += digits[group & 63];
+    }
+    const std::size_t rest = bytes.size() - i;
+    if (rest > 0) {
+        std::uint32_t group = std::uint32_t{bytes[i]} << 16;
+        if (rest == 2) {
+            group |= std::uint32_t{bytes[i + 1]} << 8;
+        }
+        out += digits[(group >> 18) & 63];
+        out += digits[(group >> 12) & 63];
+        out += rest == 2 ? digits[(group >> 6) & 63] : '=';
+        out += '=';
+    }
+}
 
 // The value of a base64 digit, or -1.
 constexpr int base64_digit(char c) noexcept {
