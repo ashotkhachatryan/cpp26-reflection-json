@@ -1,6 +1,10 @@
 #include <reflect_json/core/json_reader.hpp>
 
+#include <cmath>
 #include <format>
+#include <optional>
+#include <string>
+#include <type_traits>
 #include <stdexcept>
 
 namespace reflect_json {
@@ -34,6 +38,65 @@ void JsonReader::Skip() {
         while (Read() && depth < Depth()) {
         }
     }
+}
+
+namespace {
+
+// The text of a primitive value, or nothing for other values.
+std::optional<std::string> primitive_text(const TokenValue& value) {
+    return std::visit(
+        []<typename V>(const V& v) -> std::optional<std::string> {
+            if constexpr (std::is_same_v<V, std::string>) {
+                return v;
+            } else if constexpr (std::is_same_v<V, bool>) {
+                return v ? "true" : "false";
+            } else if constexpr (std::is_same_v<V, std::int64_t> || std::is_same_v<V, std::uint64_t>) {
+                return std::to_string(v);
+            } else if constexpr (std::is_same_v<V, BigInteger>) {
+                return v.ToString();
+            } else if constexpr (std::is_same_v<V, double>) {
+                if (std::isnan(v)) {
+                    return "NaN";
+                }
+                if (std::isinf(v)) {
+                    return v > 0 ? "Infinity" : "-Infinity";
+                }
+                return std::format("{}", v);
+            } else {
+                return std::nullopt;
+            }
+        },
+        value);
+}
+
+} // namespace
+
+JsonToken JsonReader::ReadContentToken() {
+    do {
+        if (!Read()) {
+            SetToken(JsonToken::None);
+            return JsonToken::None;
+        }
+    } while (token_type_ == JsonToken::Comment);
+    return token_type_;
+}
+
+std::optional<std::string> JsonReader::ReadAsString() {
+    const JsonToken token = ReadContentToken();
+    switch (token) {
+    case JsonToken::None:
+    case JsonToken::Null:
+    case JsonToken::EndArray: return std::nullopt;
+    case JsonToken::String: return std::get<std::string>(value_);
+    default: break;
+    }
+    if (detail::is_primitive_token(token)) {
+        if (auto text = primitive_text(value_)) {
+            SetToken(JsonToken::String, *text, false);
+            return text;
+        }
+    }
+    throw CreateException(std::format("Error reading string. Unexpected token: {}.", token));
 }
 
 const std::type_info& JsonReader::ValueType() const noexcept {

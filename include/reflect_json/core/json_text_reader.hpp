@@ -4,6 +4,7 @@
 #include <reflect_json/core/json_reader.hpp>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -37,6 +38,15 @@ public:
     /// Throws JsonReaderException for invalid JSON.
     bool Read() override;
 
+    /// Reads the next value as a string.
+    ///
+    /// A string gives its text. A number gives its text as written (`1.0`
+    /// stays `"1.0"`), and `true` and `false` give `"true"` and `"false"`;
+    /// the current token then becomes a String. `null`, the end of an array
+    /// or object and the end of the input give no value. An object or array
+    /// throws, and so does a property name: call it where a value comes next.
+    std::optional<std::string> ReadAsString() override;
+
     /// Always true: the reader knows where it is in the text.
     [[nodiscard]] bool HasLineInfo() const noexcept override { return true; }
 
@@ -47,6 +57,10 @@ public:
     [[nodiscard]] int LinePosition() const noexcept override;
 
 private:
+    /// What the current read is for. Typed reads change how some values are
+    /// parsed and where unexpected characters are reported.
+    enum class read_type { read, as_string };
+
     bool parse_value();
     bool parse_object();
     bool parse_property();
@@ -69,12 +83,14 @@ private:
     /// or `\xXX` for a byte that doesn't start valid UTF-8.
     [[nodiscard]] std::string character_at(std::size_t pos) const;
     [[noreturn]] void throw_unexpected_character(std::size_t pos) const;
+    [[noreturn]] void throw_unexpected_character_in_typed_read();
     [[noreturn]] void throw_unexpected_end() const;
 
     std::string_view text_;
     std::size_t pos_ = 0;
     std::size_t line_start_ = 0;
     int line_number_ = 1;
+    read_type read_type_ = read_type::read;
 };
 
 } // namespace reflect_json

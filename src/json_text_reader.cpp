@@ -283,16 +283,25 @@ bool JsonTextReader::parse_value() {
             parse_literal("null", JsonToken::Null, {}, "Error parsing null value.");
             return true;
         case '{':
+            if (read_type_ != read_type::read) {
+                throw_unexpected_character_in_typed_read();
+            }
             ++pos_;
             SetToken(JsonToken::StartObject);
             return true;
         case '[':
+            if (read_type_ != read_type::read) {
+                throw_unexpected_character_in_typed_read();
+            }
             ++pos_;
             SetToken(JsonToken::StartArray);
             return true;
         case ']':
             // Strict: only an empty array may end where a value is expected.
             if (CurrentState() != State::ArrayStart) {
+                if (read_type_ != read_type::read) {
+                    throw_unexpected_character_in_typed_read();
+                }
                 throw_unexpected_character(pos_);
             }
             ++pos_;
@@ -302,7 +311,11 @@ bool JsonTextReader::parse_value() {
         case '\t': ++pos_; break;
         case '\n': process_line_feed(); break;
         case '\r': process_carriage_return(); break;
-        default: throw_unexpected_character(pos_);
+        default:
+            if (read_type_ != read_type::read) {
+                throw_unexpected_character_in_typed_read();
+            }
+            throw_unexpected_character(pos_);
         }
     }
 }
@@ -416,6 +429,11 @@ void JsonTextReader::parse_number() {
     const number_kind kind = classify_number(number);
     if (kind == number_kind::invalid) {
         throw_invalid_number(std::format("Input string '{}' is not a valid number.", number));
+    }
+
+    if (read_type_ == read_type::as_string) {
+        SetToken(JsonToken::String, std::string(number));
+        return;
     }
 
     const char* const first = number.data();
@@ -575,17 +593,50 @@ void JsonTextReader::parse_literal(std::string_view literal, JsonToken token, To
         pos_ = text_.size();
         throw_unexpected_end();
     }
+    // Read as a string, true and false become text and a mismatch is
+    // reported as an unexpected character.
+    const bool as_text = read_type_ == read_type::as_string && token == JsonToken::Boolean;
     for (std::size_t i = 0; i < literal.size(); ++i) {
         if (text_[pos_ + i] != literal[i]) {
             pos_ += i;
+            if (as_text) {
+                throw_unexpected_character(pos_);
+            }
             throw CreateException(error);
         }
     }
     pos_ += literal.size();
     if (!at_end() && !is_separator(text_[pos_])) {
+        if (as_text) {
+            throw_unexpected_character(pos_);
+        }
         throw CreateException(error);
     }
-    SetToken(token, std::move(value));
+    if (as_text) {
+        SetToken(JsonToken::String, std::string(literal));
+    } else {
+        SetToken(token, std::move(value));
+    }
+}
+
+std::optional<std::string> JsonTextReader::ReadAsString() {
+    read_type_ = read_type::as_string;
+    struct reset {
+        read_type& type;
+        ~reset() { type = read_type::read; }
+    } const guard{read_type_};
+
+    if (!Read()) {
+        return std::nullopt;
+    }
+    switch (TokenType()) {
+    case JsonToken::String: return std::get<std::string>(Value());
+    case JsonToken::Null:
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
+    default:
+        throw CreateException(std::format("Error reading string. Unexpected token: {}.", TokenType()));
+    }
 }
 
 bool JsonTextReader::is_separator(char c) const noexcept {
@@ -647,6 +698,13 @@ std::string JsonTextReader::character_at(std::size_t pos) const {
 void JsonTextReader::throw_unexpected_character(std::size_t pos) const {
     throw CreateException(
         std::format("Unexpected character encountered while parsing value: {}.", character_at(pos)));
+}
+
+void JsonTextReader::throw_unexpected_character_in_typed_read() {
+    // A typed read reports the position after the character.
+    const std::size_t at = pos_;
+    pos_ += check_utf8(text_, pos_).length;
+    throw_unexpected_character(at);
 }
 
 void JsonTextReader::throw_unexpected_end() const {

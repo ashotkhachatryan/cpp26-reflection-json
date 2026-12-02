@@ -9,6 +9,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -370,4 +371,46 @@ TEST_CASE("Close resets the token and value", "[json_reader]") {
     CHECK(reader.TokenType() == T::None);
     CHECK(std::holds_alternative<std::monostate>(reader.Value()));
     CHECK(reader.state() == JsonReader::State::Closed);
+}
+
+TEST_CASE("the generic ReadAsString converts primitive tokens", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartArray},
+                         {T::Comment, std::string("skipped")},
+                         {T::String, std::string("s")},
+                         {T::Integer, std::int64_t{-7}},
+                         {T::Integer, std::uint64_t{18446744073709551615u}},
+                         {T::Integer, BigInteger::Parse("123456789012345678901234567890")},
+                         {T::Float, 1.5},
+                         {T::Boolean, true},
+                         {T::Boolean, false},
+                         {T::Null},
+                         {T::EndArray}});
+    REQUIRE(reader.Read());
+    CHECK(reader.ReadAsString() == "s");
+    CHECK(reader.ReadAsString() == "-7");
+    CHECK(reader.TokenType() == T::String);
+    CHECK(std::get<std::string>(reader.Value()) == "-7");
+    CHECK(reader.ReadAsString() == "18446744073709551615");
+    CHECK(reader.ReadAsString() == "123456789012345678901234567890");
+    CHECK(reader.ReadAsString() == "1.5");
+    CHECK(reader.ReadAsString() == "true");
+    CHECK(reader.ReadAsString() == "false");
+    CHECK(reader.ReadAsString() == std::nullopt);
+    CHECK(reader.ReadAsString() == std::nullopt);
+    CHECK(reader.ReadAsString() == std::nullopt); // no more tokens
+}
+
+TEST_CASE("the generic ReadAsString names special doubles", "[json_reader][read_as]") {
+    ReplayReader reader({{T::Float, std::numeric_limits<double>::infinity()},
+                         {T::Float, -std::numeric_limits<double>::infinity()},
+                         {T::Float, std::numeric_limits<double>::quiet_NaN()}});
+    CHECK(reader.ReadAsString() == "Infinity");
+    CHECK(reader.ReadAsString() == "-Infinity");
+    CHECK(reader.ReadAsString() == "NaN");
+}
+
+TEST_CASE("the generic ReadAsString rejects other tokens", "[json_reader][read_as]") {
+    ReplayReader reader({{T::StartObject}, {T::Bytes, std::vector<std::uint8_t>{1}}});
+    CHECK_THROWS_WITH(reader.ReadAsString(), "Error reading string. Unexpected token: StartObject. Path ''.");
+    CHECK_THROWS_WITH(reader.ReadAsString(), "Error reading string. Unexpected token: Bytes. Path ''.");
 }

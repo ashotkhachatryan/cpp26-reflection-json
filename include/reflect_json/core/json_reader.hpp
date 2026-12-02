@@ -71,6 +71,14 @@ public:
     /// token, and before the first Read(), does nothing.
     void Skip();
 
+    /// Reads the next value as a string.
+    ///
+    /// Comments are skipped. A String token gives its text; Integer, Float
+    /// and Boolean tokens are converted to text and the current token becomes
+    /// a String. Null, the end of an array and the end of the input give no
+    /// value. Any other token throws JsonReaderException.
+    virtual std::optional<std::string> ReadAsString();
+
     /// The type of the current token.
     [[nodiscard]] JsonToken TokenType() const noexcept { return token_type_; }
 
@@ -139,6 +147,10 @@ protected:
 
     /// Sets the state from the container the reader is in.
     void SetStateBasedOnCurrent() noexcept;
+
+    /// Reads past comments. Returns the token reached, or None (and makes it
+    /// the current token) at the end of the input.
+    JsonToken ReadContentToken();
 
     /// A JsonReaderException for this reader's path and line information.
     [[nodiscard]] JsonReaderException CreateException(std::string_view message) const;
