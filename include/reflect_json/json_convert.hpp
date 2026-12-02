@@ -38,6 +38,16 @@ public:
         detail::check_additional_content(reader);
         return result;
     }
+
+    /// Fills an existing value from JSON text (see JsonSerializer::Populate):
+    /// properties set members or map entries, array elements are added to
+    /// a sequence, and everything the JSON doesn't mention stays as it was.
+    template <typename T>
+    static void PopulateObject(std::string_view json, T& target) {
+        JsonTextReader reader(json);
+        JsonSerializer().Populate(reader, target);
+        detail::check_additional_content(reader);
+    }
 };
 
 } // namespace reflect_json

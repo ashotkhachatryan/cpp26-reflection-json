@@ -23,6 +23,7 @@ add_executable(reflect_json_tests
   serialization/contract_test.cpp
   serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
+  serialization/populate_test.cpp
   serialization/serialize_test.cpp
   serialization/type_category_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE

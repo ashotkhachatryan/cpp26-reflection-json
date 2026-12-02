@@ -175,6 +175,44 @@ public:
         return result;
     }
 
+    /// Reads the JSON object or array at the reader into an existing
+    /// value: a class or map from an object, a sequence from an array.
+    /// Members without a property keep their value, collections get the
+    /// new elements added, and maps keep their other keys. Throws
+    /// JsonSerializationException for any other JSON or type.
+    template <typename T>
+    void Populate(JsonReader& reader, T& target) const {
+        while (reader.TokenType() == JsonToken::None || reader.TokenType() == JsonToken::Comment) {
+            if (!reader.Read()) {
+                detail::throw_serialization_error(reader, "No JSON content found.");
+            }
+        }
+        constexpr type_category category = category_of<T>;
+        const JsonToken token = reader.TokenType();
+        if (token == JsonToken::StartArray) {
+            if constexpr (category == type_category::sequence) {
+                detail::read_sequence(reader, target);
+            } else {
+                detail::throw_serialization_error(reader, std::string("Cannot populate JSON array onto type '") +
+                                                              detail::type_name<T> + "'.");
+            }
+        } else if (token == JsonToken::StartObject) {
+            if constexpr (category == type_category::map) {
+                detail::read_map(reader, target);
+            } else if constexpr (category == type_category::object) {
+                detail::read_object(reader, target);
+            } else if constexpr (category == type_category::tuple) {
+                detail::read_tuple(reader, target);
+            } else {
+                detail::throw_serialization_error(reader, std::string("Cannot populate JSON object onto type '") +
+                                                              detail::type_name<T> + "'.");
+            }
+        } else {
+            detail::throw_serialization_error(reader, "Unexpected initial token '" + ToString(token) +
+                                                          "' when populating object. Expected JSON object or array.");
+        }
+    }
+
     /// Writes `value` to `writer`.
     template <typename T>
     void Serialize(JsonWriter& writer, const T& value) const {
