@@ -340,7 +340,9 @@ T create_value(JsonReader& reader, const serialization_context& context) {
             return value;
         }
     }
-    if constexpr (category_of<T> == type_category::object) {
+    if constexpr (category_of<T> == type_category::variant) {
+        return read_variant<T>(reader, context);
+    } else if constexpr (category_of<T> == type_category::object) {
         static_assert(constructor_error<T>[0] == '\0', std::string_view(constructor_error<T>));
         if constexpr (uses_constructor<T>) {
             return read_with_constructor<T>(reader, context);

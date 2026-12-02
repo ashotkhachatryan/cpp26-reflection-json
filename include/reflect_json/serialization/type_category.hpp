@@ -12,6 +12,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 namespace reflect_json {
@@ -26,6 +27,7 @@ enum class type_category {
     sequence,   ///< A range of values, such as std::vector, std::set or std::array: an array.
     map,        ///< A range of key-value pairs, such as std::map: an object.
     tuple,      ///< std::pair, std::tuple and other tuple-like types: an object with Item1, Item2...
+    variant,    ///< std::variant: the active alternative, chosen by the JSON value's shape when read.
     object,     ///< Any other class: an object with a property per member.
     unsupported,///< None of the above, such as a union or a function.
 };
@@ -105,6 +107,19 @@ concept json_tuple = !std::ranges::range<T> && requires { std::tuple_size<T>::va
 namespace detail {
 
 template <typename T>
+struct is_variant : std::false_type {};
+template <typename... Ts>
+struct is_variant<std::variant<Ts...>> : std::true_type {};
+
+} // namespace detail
+
+/// A std::variant.
+template <typename T>
+concept json_variant = detail::is_variant<T>::value;
+
+namespace detail {
+
+template <typename T>
 consteval type_category detect_category() {
     if constexpr (json_primitive<T>) {
         return type_category::primitive;
@@ -122,6 +137,8 @@ consteval type_category detect_category() {
         return type_category::sequence;
     } else if constexpr (json_tuple<T>) {
         return type_category::tuple;
+    } else if constexpr (json_variant<T>) {
+        return type_category::variant;
     } else if constexpr (std::is_class_v<T>) {
         return type_category::object;
     } else {

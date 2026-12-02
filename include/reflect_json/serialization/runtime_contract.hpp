@@ -17,6 +17,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace reflect_json::detail {
@@ -162,11 +163,26 @@ const M& value_initialized() {
     return value;
 }
 
+/// Whether a variant holds null: std::monostate, or no value at all.
+template <typename... Ts>
+bool holds_null(const std::variant<Ts...>& value) {
+    if (value.valueless_by_exception()) {
+        return true;
+    }
+    if constexpr ((std::same_as<Ts, std::monostate> || ...)) {
+        return std::holds_alternative<std::monostate>(value);
+    } else {
+        return false;
+    }
+}
+
 /// Whether the M at `address` holds null.
 template <typename M>
 bool is_null_at(const void* address) {
     if constexpr (category_of<M> == type_category::nullable) {
         return !*static_cast<const M*>(address);
+    } else if constexpr (category_of<M> == type_category::variant) {
+        return holds_null(*static_cast<const M*>(address));
     } else {
         return false;
     }
@@ -176,9 +192,11 @@ bool is_null_at(const void* address) {
 template <typename T, std::size_t I>
 bool member_is_null(const void* object) {
     constexpr std::meta::info member = object_contract<T>::members[I];
-    if constexpr (category_of<std::remove_cvref_t<typename[:std::meta::type_of(member):]>> ==
-                  type_category::nullable) {
+    using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+    if constexpr (category_of<M> == type_category::nullable) {
         return !static_cast<const T*>(object)->[:member:];
+    } else if constexpr (category_of<M> == type_category::variant) {
+        return holds_null(static_cast<const T*>(object)->[:member:]);
     } else {
         return false;
     }

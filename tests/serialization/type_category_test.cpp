@@ -14,6 +14,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <variant>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -110,6 +111,11 @@ TEST_CASE("maps", "[type_category]") {
     STATIC_REQUIRE(category_of<std::map<std::string, int>> == type_category::map);
     STATIC_REQUIRE(category_of<std::unordered_map<int, Point>> == type_category::map);
     STATIC_REQUIRE(category_of<std::multimap<std::string, int>> == type_category::map);
+}
+
+TEST_CASE("variants", "[type_category]") {
+    STATIC_REQUIRE(category_of<std::variant<int, std::string>> == type_category::variant);
+    STATIC_REQUIRE(category_of<const std::variant<std::monostate>> == type_category::variant);
 }
 
 TEST_CASE("tuples", "[type_category]") {

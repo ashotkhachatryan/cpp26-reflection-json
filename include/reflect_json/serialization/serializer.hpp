@@ -190,6 +190,20 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         } else {
             writer.WriteNull();
         }
+    } else if constexpr (category == type_category::variant) {
+        if (value.valueless_by_exception()) {
+            writer.WriteNull();
+        } else {
+            std::visit(
+                [&](const auto& alternative) {
+                    if constexpr (std::same_as<std::remove_cvref_t<decltype(alternative)>, std::monostate>) {
+                        writer.WriteNull();
+                    } else {
+                        write_value(writer, alternative, context);
+                    }
+                },
+                value);
+        }
     } else if constexpr (category == type_category::sequence) {
         writer.WriteStartArray();
         for (auto&& item : value) {

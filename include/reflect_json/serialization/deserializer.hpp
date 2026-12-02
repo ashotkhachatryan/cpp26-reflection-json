@@ -43,6 +43,8 @@ consteval std::string replace_all(std::string text, std::string_view from, std::
 /// library's string, no inline namespaces, no `{anonymous}::`, and `>>`.
 consteval std::string readable_type_name(std::string_view name) {
     std::string text(name);
+    text = replace_all(text, "std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >",
+                       "std::string");
     text = replace_all(text, "std::__cxx11::basic_string<char>", "std::string");
     text = replace_all(text, "std::__cxx11::", "std::");
     text = replace_all(text, "{anonymous}::", "");
@@ -205,8 +207,9 @@ struct nullable_value<std::shared_ptr<T>> {
 template <typename T>
 bool advance_for(JsonReader& reader, const serialization_context& context) {
     constexpr type_category category = category_of<T>;
-    if constexpr (has_type_converter<T>) {
-        // A converter reads the tokens as they are.
+    if constexpr (has_type_converter<T> || category == type_category::variant) {
+        // A converter reads the tokens as they are, and a variant picks its
+        // alternative by the token.
         return read_skipping_comments(reader);
     } else if (const JsonConverter<>* converter = runtime_converter<T>(context);
                converter != nullptr && converter->CanRead()) {
@@ -707,6 +710,141 @@ void read_tuple(JsonReader& reader, T& out, const serialization_context& context
 
 /// Converts the reader's current token, and for containers everything up
 /// to their end, into `out`.
+/// The shape of a JSON value, for choosing a variant's alternative.
+enum class json_shape : unsigned char { none, null, boolean, integer, number, string, array, object };
+
+/// The shape of the values an alternative is written as.
+template <typename A>
+consteval json_shape shape_of() {
+    constexpr type_category category = category_of<A>;
+    if constexpr (std::same_as<A, std::monostate>) {
+        return json_shape::null;
+    } else if constexpr (std::same_as<A, bool>) {
+        return json_shape::boolean;
+    } else if constexpr (category == type_category::enumeration ||
+                         (category == type_category::primitive && !std::floating_point<A>)) {
+        return json_shape::integer;
+    } else if constexpr (category == type_category::primitive) {
+        return json_shape::number;
+    } else if constexpr (category == type_category::string) {
+        return json_shape::string;
+    } else if constexpr (category == type_category::sequence) {
+        return json_shape::array;
+    } else if constexpr (category == type_category::map || category == type_category::object ||
+                         category == type_category::tuple) {
+        return json_shape::object;
+    } else {
+        return json_shape::none;
+    }
+}
+
+/// Why variant V's alternatives can't be told apart by shape, or an empty
+/// string.
+template <typename V>
+inline constexpr const char* variant_error = [] consteval {
+    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+        const json_shape shapes[] = {shape_of<std::variant_alternative_t<I, V>>()...};
+        const std::string names[] = {readable_type_name(
+            std::meta::display_string_of(std::meta::dealias(^^std::variant_alternative_t<I, V>)))...};
+        const char* const shape_names[] = {"none", "null", "a boolean", "an integer", "a number",
+                                           "a string", "an array", "an object"};
+        for (std::size_t i = 0; i < sizeof...(I); ++i) {
+            if (shapes[i] == json_shape::none) {
+                return std::define_static_string("reflect_json: the variant alternative '" + names[i] +
+                                                 "' can't be chosen by the shape of its JSON value");
+            }
+            for (std::size_t k = i + 1; k < sizeof...(I); ++k) {
+                if (shapes[i] == shapes[k]) {
+                    return std::define_static_string(
+                        "reflect_json: the variant alternatives '" + names[i] + "' and '" + names[k] +
+                        "' are both written as " + shape_names[static_cast<std::size_t>(shapes[i])] +
+                        ", so reading can't tell them apart");
+                }
+            }
+        }
+        return std::define_static_string(std::string_view());
+    }(std::make_index_sequence<std::variant_size_v<V>>());
+}();
+
+/// The index of V's alternative with the given shape, or the variant's
+/// size if none has it.
+template <typename V>
+constexpr std::size_t alternative_with(json_shape shape) {
+    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+        std::size_t found = sizeof...(I);
+        ((shape_of<std::variant_alternative_t<I, V>>() == shape && found == sizeof...(I) ? (found = I) : 0), ...);
+        return found;
+    }(std::make_index_sequence<std::variant_size_v<V>>());
+}
+
+/// Reads a variant: the alternative whose shape matches the token, with
+/// integers going to a floating-point alternative and numbers to an
+/// integral one when the variant has no better match.
+template <typename V>
+V read_variant(JsonReader& reader, const serialization_context& context) {
+    static_assert(variant_error<V>[0] == '\0', std::string_view(variant_error<V>));
+    constexpr std::size_t size = std::variant_size_v<V>;
+    const JsonToken token = reader.TokenType();
+    std::size_t index = size;
+    switch (token) {
+    case JsonToken::Null:
+    case JsonToken::Undefined:
+        index = alternative_with<V>(json_shape::null);
+        break;
+    case JsonToken::Boolean:
+        index = alternative_with<V>(json_shape::boolean);
+        break;
+    case JsonToken::Integer:
+        index = alternative_with<V>(json_shape::integer);
+        if (index == size) {
+            index = alternative_with<V>(json_shape::number);
+        }
+        break;
+    case JsonToken::Float:
+        index = alternative_with<V>(json_shape::number);
+        if (index == size) {
+            index = alternative_with<V>(json_shape::integer);
+        }
+        break;
+    case JsonToken::String:
+    case JsonToken::Date:
+        index = alternative_with<V>(json_shape::string);
+        break;
+    case JsonToken::StartArray:
+        index = alternative_with<V>(json_shape::array);
+        break;
+    case JsonToken::StartObject:
+        index = alternative_with<V>(json_shape::object);
+        break;
+    default:
+        break;
+    }
+    if (index == size) {
+        if (token == JsonToken::StartArray || token == JsonToken::StartObject) {
+            const bool array = token == JsonToken::StartArray;
+            throw_serialization_error(reader, std::string("Cannot deserialize the current JSON ") +
+                                                  (array ? "array" : "object") + " into type '" + type_name<V> +
+                                                  "' because none of its alternatives is read from a JSON " +
+                                                  (array ? "array." : "object."));
+        }
+        throw_conversion_error<V>(reader);
+    }
+    using reader_function = V (*)(JsonReader&, const serialization_context&);
+    static constexpr auto readers = []<std::size_t... I>(std::index_sequence<I...>) {
+        return std::array<reader_function, size>{+[](JsonReader& r, const serialization_context& c) -> V {
+            using A = std::variant_alternative_t<I, V>;
+            if constexpr (std::same_as<A, std::monostate>) {
+                (void)r;
+                (void)c;
+                return V(std::in_place_index<I>);
+            } else {
+                return V(std::in_place_index<I>, create_value<A>(r, c));
+            }
+        }...};
+    }(std::make_index_sequence<size>());
+    return readers[index](reader, context);
+}
+
 template <typename T>
 void read_current(JsonReader& reader, T& out, const serialization_context& context) {
     constexpr type_category category = category_of<T>;
@@ -722,7 +860,10 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
         return;
     }
     const JsonToken token = reader.TokenType();
-    if constexpr (category == type_category::nullable) {
+    if constexpr (category == type_category::variant) {
+        out = read_variant<T>(reader, context);
+        return;
+    } else if constexpr (category == type_category::nullable) {
         static_assert(!std::is_pointer_v<T>, "reflect_json: raw pointers can't be deserialized; use a smart pointer "
                                              "or std::optional");
         using V = typename nullable_value<T>::type;
@@ -751,7 +892,17 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             }
             out = std::get<bool>(reader.Value());
         } else if constexpr (std::floating_point<T>) {
-            out = static_cast<T>(std::get<double>(reader.Value()));
+            // A number, or an integer when the token was read as it is.
+            const TokenValue& value = reader.Value();
+            if (const auto* d = std::get_if<double>(&value)) {
+                out = static_cast<T>(*d);
+            } else if (const auto* i = std::get_if<std::int64_t>(&value)) {
+                out = static_cast<T>(*i);
+            } else if (const auto* u = std::get_if<std::uint64_t>(&value)) {
+                out = static_cast<T>(*u);
+            } else {
+                throw_conversion_error<T>(reader);
+            }
         } else if constexpr (std::same_as<T, BigInteger>) {
             const TokenValue& value = reader.Value();
             if (const auto* big = std::get_if<BigInteger>(&value)) {
