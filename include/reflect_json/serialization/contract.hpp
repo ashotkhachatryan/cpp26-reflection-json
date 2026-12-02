@@ -1,0 +1,132 @@
+// What the serializer reads and writes for a class, worked out at compile time.
+#pragma once
+
+#include <algorithm>
+#include <meta>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace reflect_json::detail {
+
+/// The public, named, non-static data members of `type` and of its public
+/// bases, bases first and each class in declaration order.
+consteval void collect_members(std::meta::info type, std::vector<std::meta::info>& out) {
+    const auto ctx = std::meta::access_context::unchecked();
+    for (const std::meta::info base : std::meta::bases_of(type, ctx)) {
+        if (std::meta::is_public(base)) {
+            collect_members(std::meta::type_of(base), out);
+        }
+    }
+    for (const std::meta::info member : std::meta::nonstatic_data_members_of(type, ctx)) {
+        if (std::meta::is_public(member) && std::meta::has_identifier(member)) {
+            out.push_back(member);
+        }
+    }
+}
+
+/// The result of checking member names: the members to serialize, and the
+/// first name two unrelated members share, if any.
+struct member_list {
+    std::vector<std::meta::info> members;
+    std::string duplicate_name;
+};
+
+/// A member hides another with its name when its class derives from the
+/// other's. Two members with one name where neither hides the other are a
+/// duplicate. Sorting by name keeps this O(n log n).
+consteval member_list resolve_member_names(std::vector<std::meta::info> members) {
+    // Sort plain (name, index) pairs: a comparator that touched reflections
+    // would have to be consteval, which the algorithms don't allow.
+    std::vector<std::pair<std::string_view, std::size_t>> sorted;
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        sorted.emplace_back(std::meta::identifier_of(members[i]), i);
+    }
+    std::ranges::sort(sorted);
+    std::vector<std::size_t> order;
+    for (const auto& entry : sorted) {
+        order.push_back(entry.second);
+    }
+    const auto name = [&](std::size_t i) { return std::meta::identifier_of(members[i]); };
+
+    std::vector<bool> hidden(members.size(), false);
+    std::string duplicate;
+    for (std::size_t start = 0; start < order.size();) {
+        std::size_t end = start + 1;
+        while (end < order.size() && name(order[end]) == name(order[start])) {
+            ++end;
+        }
+        // The group's most derived member must derive from every other.
+        std::size_t winner = order[start];
+        for (std::size_t k = start + 1; k < end; ++k) {
+            const std::size_t candidate = order[k];
+            const auto winner_class = std::meta::parent_of(members[winner]);
+            const auto candidate_class = std::meta::parent_of(members[candidate]);
+            if (std::meta::is_base_of_type(winner_class, candidate_class) && winner_class != candidate_class) {
+                winner = candidate;
+            }
+        }
+        for (std::size_t k = start; k < end; ++k) {
+            const std::size_t other = order[k];
+            if (other == winner) {
+                continue;
+            }
+            const auto winner_class = std::meta::parent_of(members[winner]);
+            const auto other_class = std::meta::parent_of(members[other]);
+            if (winner_class != other_class && std::meta::is_base_of_type(other_class, winner_class)) {
+                hidden[other] = true;
+            } else if (duplicate.empty()) {
+                duplicate = std::string(name(other));
+            }
+        }
+        start = end;
+    }
+
+    member_list result;
+    result.duplicate_name = duplicate;
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        if (!hidden[i]) {
+            result.members.push_back(members[i]);
+        }
+    }
+    return result;
+}
+
+consteval member_list member_list_of(std::meta::info type) {
+    std::vector<std::meta::info> members;
+    collect_members(type, members);
+    return resolve_member_names(std::move(members));
+}
+
+template <typename T>
+consteval std::string duplicate_member_message() {
+    return "reflect_json: the JSON property name '" + member_list_of(^^T).duplicate_name + "' is used twice in '" +
+           std::string(std::meta::display_string_of(^^T)) + "'";
+}
+
+/// The members of class `T` that the serializer reads and writes.
+///
+/// Two members that would write the same property name are a compile
+/// error, except that a member hides one with its name in a base class.
+template <typename T>
+struct object_contract {
+    static_assert(std::is_class_v<T>, "reflect_json: object_contract needs a class type");
+    static_assert(member_list_of(^^T).duplicate_name.empty(), duplicate_member_message<T>());
+
+    /// The members, bases first, each class in declaration order.
+    static constexpr auto members = std::define_static_array(member_list_of(^^T).members);
+};
+
+/// Whether a member can be read into: not const and not a reference.
+consteval bool is_writable_member(std::meta::info member) {
+    const auto type = std::meta::type_of(member);
+    return !std::meta::is_const(type) && !std::meta::is_reference_type(type);
+}
+
+/// The JSON property name of a member.
+consteval std::string_view property_name_of(std::meta::info member) { return std::meta::identifier_of(member); }
+
+} // namespace reflect_json::detail

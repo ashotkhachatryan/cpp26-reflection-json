@@ -16,7 +16,7 @@ function(add_compile_fail_test name source expected_regex)
 
   set(target compile_fail_${name})
   add_library(${target} OBJECT EXCLUDE_FROM_ALL ${source})
-  target_link_libraries(${target} PRIVATE reflect_json_warnings)
+  target_link_libraries(${target} PRIVATE reflect_json reflect_json_warnings)
 
   add_test(NAME compile_fail.${name}
     COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${target} --config $<CONFIG>)
