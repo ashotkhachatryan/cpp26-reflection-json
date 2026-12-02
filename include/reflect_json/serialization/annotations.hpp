@@ -76,6 +76,10 @@ struct JsonObject {
     /// What happens to a JSON property that matches no member, in place
     /// of the call's setting.
     detail::setting<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
+    /// A function that creates the class for reading, as `^^make_thing`:
+    /// it takes no arguments and returns the class. Reading then fills the
+    /// new value in, in place of choosing a constructor.
+    std::meta::info Factory = {};
 };
 
 namespace detail {

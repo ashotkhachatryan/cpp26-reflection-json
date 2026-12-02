@@ -1,6 +1,7 @@
 // The simplest way in: one call to turn a value into JSON text and back.
 #pragma once
 
+#include <reflect_json/converters/custom_creation_converter.hpp>
 #include <reflect_json/converters/string_enum_converter.hpp>
 #include <reflect_json/core/json_text_reader.hpp>
 #include <reflect_json/core/json_text_writer.hpp>

@@ -29,6 +29,7 @@ add_executable(reflect_json_tests
   serialization/deserialize_collections_test.cpp
   serialization/deserialize_test.cpp
   serialization/enum_test.cpp
+  serialization/factory_test.cpp
   serialization/member_selection_test.cpp
   serialization/naming_strategy_test.cpp
   serialization/null_value_handling_test.cpp
@@ -82,6 +83,10 @@ add_compile_fail_test(ambiguous_variant compile_fail/ambiguous_variant.cpp
   "the variant alternatives 'int' and 'long int' are both written as an integer")
 add_compile_fail_test(variant_bytes compile_fail/variant_bytes.cpp
   "can't be chosen by the shape of its JSON value")
+add_compile_fail_test(factory_with_parameters compile_fail/factory_with_parameters.cpp
+  "the Factory of 'Thing' must take no arguments and return the class")
+add_compile_fail_test(factory_not_a_function compile_fail/factory_not_a_function.cpp
+  "the Factory of 'Thing' must be a function or a static member function")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
 

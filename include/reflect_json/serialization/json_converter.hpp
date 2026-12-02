@@ -6,6 +6,7 @@
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
 
+#include <new>
 #include <optional>
 #include <string>
 #include <typeinfo>
@@ -48,6 +49,19 @@ public:
     /// just created for the result. Used by the serializer.
     virtual void read_untyped(JsonReader& reader, void* value, bool existing, const std::type_info& objectType,
                               const JsonSerializer& serializer) const = 0;
+
+    /// Reads a new `objectType` into `storage`, uninitialized memory of
+    /// its size and alignment, for types without a default constructor.
+    /// Used by the serializer; the default throws.
+    virtual void create_untyped(JsonReader& reader, void* storage, const std::type_info& objectType,
+                                const JsonSerializer& serializer) const {
+        (void)reader;
+        (void)storage;
+        (void)serializer;
+        throw JsonSerializationException::Create(
+            std::string("This converter can't create a value of type ") + objectType.name() + ".", "",
+            std::nullopt);
+    }
 };
 
 /// Reads and writes the JSON for a T, in place of the serializer's own
@@ -95,6 +109,12 @@ public:
         check_type(objectType);
         T& target = *static_cast<T*>(value);
         target = ReadJson(reader, existing ? &target : nullptr, serializer);
+    }
+
+    void create_untyped(JsonReader& reader, void* storage, const std::type_info& objectType,
+                        const JsonSerializer& serializer) const final {
+        check_type(objectType);
+        ::new (storage) T(ReadJson(reader, nullptr, serializer));
     }
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop

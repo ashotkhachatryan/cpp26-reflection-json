@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <meta>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -324,6 +325,33 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     return result;
 }
 
+/// The JsonObject Factory of T, or a null reflection.
+template <typename T>
+inline constexpr std::meta::info factory_of = [] consteval {
+    if constexpr (std::is_class_v<T>) {
+        return json_object_of(^^T).Factory;
+    } else {
+        return std::meta::info{};
+    }
+}();
+
+/// Why T's factory can't be used, or an empty string.
+template <typename T>
+inline constexpr const char* factory_error = [] consteval {
+    constexpr std::meta::info factory = factory_of<T>;
+    std::string error;
+    if (!std::meta::is_function(factory) ||
+        (std::meta::is_class_member(factory) && !std::meta::is_static_member(factory))) {
+        error = "reflect_json: the Factory of '" + std::string(std::meta::display_string_of(^^T)) +
+                "' must be a function or a static member function";
+    } else if (!std::meta::parameters_of(factory).empty() ||
+               !std::meta::is_convertible_type(std::meta::return_type_of(factory), ^^T)) {
+        error = "reflect_json: the Factory of '" + std::string(std::meta::display_string_of(^^T)) +
+                "' must take no arguments and return the class";
+    }
+    return std::define_static_string(error);
+}();
+
 template <typename T>
 T create_value(JsonReader& reader, const serialization_context& context) {
     if constexpr (has_type_converter<T>) {
@@ -331,17 +359,30 @@ T create_value(JsonReader& reader, const serialization_context& context) {
         if (converter.CanRead()) {
             return converter.ReadJson(reader, nullptr, serializer_of(context));
         }
-    } else if constexpr (std::is_default_constructible_v<T>) {
-        // Converters from the settings read into a value-initialized T.
-        if (const JsonConverter<>* converter = runtime_converter<T>(context);
-            converter != nullptr && converter->CanRead()) {
+    } else if (const JsonConverter<>* converter = runtime_converter<T>(context);
+               converter != nullptr && converter->CanRead()) {
+        if constexpr (std::is_default_constructible_v<T>) {
+            // Converters from the settings read into a value-initialized T.
             T value{};
             converter->read_untyped(reader, &value, false, typeid(T), serializer_of(context));
+            return value;
+        } else {
+            // Or create it in place.
+            alignas(T) unsigned char storage[sizeof(T)];
+            converter->create_untyped(reader, storage, typeid(T), serializer_of(context));
+            T* const created = std::launder(reinterpret_cast<T*>(storage));
+            T value = std::move(*created);
+            created->~T();
             return value;
         }
     }
     if constexpr (category_of<T> == type_category::variant) {
         return read_variant<T>(reader, context);
+    } else if constexpr (category_of<T> == type_category::object && factory_of<T> != std::meta::info{}) {
+        static_assert(factory_error<T>[0] == '\0', std::string_view(factory_error<T>));
+        T value = [:factory_of<T>:]();
+        read_current(reader, value, context);
+        return value;
     } else if constexpr (category_of<T> == type_category::object) {
         static_assert(constructor_error<T>[0] == '\0', std::string_view(constructor_error<T>));
         if constexpr (uses_constructor<T>) {
