@@ -66,7 +66,8 @@ add_executable(reflect_json_tests
   serialization/serialize_test.cpp
   serialization/time_text_test.cpp
   serialization/type_category_test.cpp
-  serialization/variant_test.cpp)
+  serialization/variant_test.cpp
+  types/types_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE
   reflect_json::reflect_json reflect_json_warnings Catch2::Catch2WithMain)
 target_compile_definitions(reflect_json_tests PRIVATE
