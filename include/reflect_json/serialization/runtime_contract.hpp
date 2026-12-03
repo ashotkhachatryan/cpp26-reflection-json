@@ -387,16 +387,16 @@ void set_member_default(void* object) {
     using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
     if constexpr (is_writable_member(member)) {
         T& target = *static_cast<T*>(object);
-        if constexpr (std::is_array_v<M> || std::is_copy_assignable_v<M>) {
+        if constexpr (default_value_annotation(member) == std::meta::info{} && !std::is_array_v<M>) {
+            target.[:member:] = M{};
+        } else if constexpr (std::is_array_v<M> || std::is_copy_assignable_v<M>) {
             if constexpr (std::meta::is_bit_field(member)) {
                 target.[:member:] = member_default<T, I>();
             } else {
                 assign_copy(target.[:member:], member_default<T, I>());
             }
         } else {
-            static_assert(default_value_annotation(member) == std::meta::info{},
-                          "reflect_json: DefaultValue needs a member type that can be copied");
-            target.[:member:] = M{};
+            static_assert(false, "reflect_json: DefaultValue needs a member type that can be copied");
         }
     }
 }
@@ -404,8 +404,10 @@ void set_member_default(void* object) {
 /// Sets the M at `address` to its value-initialized value.
 template <typename M>
 void set_default_at(void* address) {
-    if constexpr (std::is_array_v<M> || std::is_copy_assignable_v<M>) {
-        assign_copy(*static_cast<M*>(address), value_initialized<M>());
+    if constexpr (std::is_array_v<M>) {
+        for (auto& element : *static_cast<M*>(address)) {
+            set_default_at<std::remove_reference_t<decltype(element)>>(std::addressof(element));
+        }
     } else {
         *static_cast<M*>(address) = M{};
     }

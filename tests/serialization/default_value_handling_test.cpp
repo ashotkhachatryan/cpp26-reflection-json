@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <optional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -79,4 +80,22 @@ TEST_CASE("reading with Ignore skips values equal to the default", "[default_val
     CHECK(JsonConvert::DeserializeObject<Widget>(R"({"Count":1})", ignore).Count == 1);
     // IgnoreAndPopulate reads every value.
     CHECK(JsonConvert::DeserializeObject<Widget>(R"({"Count":0})", both).Count == 0);
+}
+
+namespace {
+
+struct MoveOnly {
+    std::vector<std::unique_ptr<int>> List;
+    int Grid[2][2] = {{1, 2}, {3, 4}};
+};
+
+} // namespace
+
+TEST_CASE("members that can't be copied get their default", "[default_value]") {
+    MoveOnly value;
+    value.List.push_back(std::make_unique<int>(1));
+    JsonConvert::PopulateObject("{}", value, populate);
+    CHECK(value.List.empty());
+    CHECK(value.Grid[1][1] == 0);
+    CHECK(*JsonConvert::DeserializeObject<MoveOnly>(R"({"List":[5]})").List.at(0) == 5);
 }
