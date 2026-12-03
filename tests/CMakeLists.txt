@@ -1,6 +1,7 @@
 add_executable(reflect_json_tests
   smoke_test.cpp
   core/big_integer_test.cpp
+  core/date_format_test.cpp
   core/date_time_test.cpp
   core/decimal_test.cpp
   core/exact_numbers_test.cpp

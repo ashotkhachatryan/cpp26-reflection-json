@@ -248,6 +248,10 @@ void JsonTextWriter::WriteValue(std::string_view value) {
 void JsonTextWriter::WriteValue(const DateTime& value) {
     JsonWriter::WriteValue(value);
     const DateTime date = value.WithZone(DateTimeZoneHandling());
+    if (!DateFormatString().empty()) {
+        write_escaped(date.ToString(DateFormatString()));
+        return;
+    }
     write(quote_char_);
     if (DateFormatHandling() == reflect_json::DateFormatHandling::MicrosoftDateFormat) {
         // The slashes are escaped, so that other strings can't look the same.

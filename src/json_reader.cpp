@@ -410,6 +410,14 @@ std::optional<Decimal> JsonReader::read_decimal_string() {
     return value;
 }
 
+std::optional<DateTime> JsonReader::ParseDate(std::string_view text) const {
+    auto date = DateTime::TryParse(text);
+    if (!date && !date_format_string_.empty()) {
+        date = DateTime::TryParseExact(text, date_format_string_);
+    }
+    return date ? std::optional(date->WithZone(date_time_zone_handling_)) : std::nullopt;
+}
+
 std::optional<DateTime> JsonReader::ReadAsDateTime() {
     const JsonToken token = ReadContentToken();
     switch (token) {
@@ -428,11 +436,10 @@ std::optional<DateTime> JsonReader::ReadAsDateTime() {
             SetToken(JsonToken::Null, {}, false);
             return std::nullopt;
         }
-        auto value = DateTime::TryParse(text);
+        const auto value = ParseDate(text);
         if (!value) {
             throw CreateException(std::format("Could not convert string to DateTime: {}.", text));
         }
-        value = value->WithZone(date_time_zone_handling_);
         SetToken(JsonToken::Date, *value, false);
         return value;
     }

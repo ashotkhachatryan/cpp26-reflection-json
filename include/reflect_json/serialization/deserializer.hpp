@@ -378,15 +378,15 @@ template <typename T>
 void read_date(JsonReader& reader, T& out) {
     std::optional<DateTime> date;
     if (const auto* held = std::get_if<DateTime>(&reader.Value())) {
-        date = *held;
+        date = held->WithZone(reader.DateTimeZoneHandling());
     } else if (const auto* text = std::get_if<std::string>(&reader.Value())) {
-        date = DateTime::TryParse(*text);
+        date = reader.ParseDate(*text);
     }
     if (!date) {
         throw_conversion_error<T>(reader);
     }
     try {
-        from_date_time(date->WithZone(reader.DateTimeZoneHandling()), out);
+        from_date_time(*date, out);
     } catch (const std::out_of_range&) {
         throw_conversion_error<T>(reader);
     }

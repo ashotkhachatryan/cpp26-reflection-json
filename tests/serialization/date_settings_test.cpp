@@ -105,3 +105,28 @@ TEST_CASE("the reader's and the writer's own date settings come back", "[date_se
     CHECK(serializer.Deserialize<DateTime>(reader) == utc);
     CHECK(reader.DateTimeZoneHandling() == DateTimeZoneHandling::RoundtripKind);
 }
+
+TEST_CASE("dates are written and read by a pattern", "[date_settings]") {
+    const JsonSerializerSettings settings{.DateFormatHandling = DateFormatHandling::MicrosoftDateFormat,
+                                          .DateFormatString = "dd MMM yyyy '\"'HH"};
+    const std::string json = JsonConvert::SerializeObject(utc, settings);
+    CHECK(json == R"("31 Dec 2000 \"23")");
+    CHECK(JsonConvert::DeserializeObject<DateTime>(json, settings).ToString() == "2000-12-31T23:00:00");
+    CHECK(JsonConvert::DeserializeObject<DateTime>(R"("2000-12-31T23:59:59.5Z")", settings) == utc);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<DateTime>(json), JsonReaderException);
+
+    JsonSerializer serializer = JsonSerializer::Create(settings);
+    CHECK(serializer.DateFormatString() == "dd MMM yyyy '\"'HH");
+    serializer.DateFormatString("yyyy");
+    JsonTextReader reader("'1999'");
+    reader.DateFormatString("MM");
+    reader.Read();
+    CHECK(serializer.Deserialize<DateTime>(reader).ToString() == "1999-01-01T00:00:00");
+    CHECK(reader.DateFormatString() == "MM");
+    std::string out;
+    JsonTextWriter writer(out);
+    writer.DateFormatString("MM");
+    serializer.Serialize(writer, utc);
+    CHECK(out == "\"2000\"");
+    CHECK(writer.DateFormatString() == "MM");
+}

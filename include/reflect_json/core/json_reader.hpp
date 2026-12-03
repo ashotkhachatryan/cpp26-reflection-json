@@ -137,13 +137,17 @@ public:
 
     /// Reads the next value as a date and time.
     ///
-    /// Comments are skipped. A string is parsed as DateTime::TryParse() does;
-    /// an empty string gives no value and becomes a Null token. The date is
+    /// Comments are skipped. A string is parsed as DateTime::TryParse() does,
+    /// or else by DateFormatString(); an empty string gives no value and becomes a Null token. The date is
     /// converted as DateTimeZoneHandling() says. The current token becomes a
     /// Date. Null, the end of an array or object and the end
     /// of the input give no value. Any other string or token throws
     /// JsonReaderException.
     virtual std::optional<DateTime> ReadAsDateTime();
+
+    /// The date in `text`, by DateTime::TryParse() or DateFormatString(),
+    /// converted as DateTimeZoneHandling() says; nothing if it isn't a date.
+    [[nodiscard]] std::optional<DateTime> ParseDate(std::string_view text) const;
 
     /// Reads the next value as bytes.
     ///
@@ -188,6 +192,11 @@ public:
         return date_time_zone_handling_;
     }
     void DateTimeZoneHandling(reflect_json::DateTimeZoneHandling value) noexcept { date_time_zone_handling_ = value; }
+
+    /// The pattern of dates that aren't ISO 8601; see DateTime::ToString().
+    /// Empty, the default, for none.
+    [[nodiscard]] const std::string& DateFormatString() const noexcept { return date_format_string_; }
+    void DateFormatString(std::string value) noexcept { date_format_string_ = std::move(value); }
 
     /// The most nested containers allowed before Read() throws a
     /// JsonReaderException, or no limit. The default is 64.
@@ -271,6 +280,7 @@ private:
     bool has_exceeded_max_depth_ = false;
     reflect_json::FloatParseHandling float_parse_handling_ = reflect_json::FloatParseHandling::Double;
     reflect_json::DateTimeZoneHandling date_time_zone_handling_ = reflect_json::DateTimeZoneHandling::RoundtripKind;
+    std::string date_format_string_;
     bool support_multiple_content_ = false;
     char quote_char_ = '\0';
 };

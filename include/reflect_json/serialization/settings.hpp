@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace reflect_json {
@@ -52,6 +53,10 @@ struct JsonSerializerSettings {
 
     /// How dates are written. Unset keeps the writer's own.
     std::optional<reflect_json::DateFormatHandling> DateFormatHandling = {};
+
+    /// The pattern dates are written by, and may be read by; see
+    /// DateTime::ToString(). Unset keeps the reader's and the writer's own.
+    std::optional<std::string> DateFormatString = {};
 
     /// What dates are converted to when they are read and written. Unset
     /// keeps the reader's and the writer's own.

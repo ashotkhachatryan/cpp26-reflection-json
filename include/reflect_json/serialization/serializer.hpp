@@ -303,6 +303,10 @@ public:
         date_format_handling_ = value;
     }
 
+    /// The DateFormatString given to the reader and the writer, if set.
+    [[nodiscard]] const std::optional<std::string>& DateFormatString() const noexcept { return date_format_string_; }
+    void DateFormatString(std::optional<std::string> value) noexcept { date_format_string_ = std::move(value); }
+
     /// The DateTimeZoneHandling given to the reader and the writer, if set.
     [[nodiscard]] std::optional<reflect_json::DateTimeZoneHandling> DateTimeZoneHandling() const noexcept {
         return date_time_zone_handling_;
@@ -392,6 +396,10 @@ private:
             if (serializer.float_parse_handling_) {
                 reader_.FloatParseHandling(*serializer.float_parse_handling_);
             }
+            if (serializer.date_format_string_) {
+                date_format_string_ = reader.DateFormatString();
+                reader_.DateFormatString(*serializer.date_format_string_);
+            }
             if (serializer.date_time_zone_handling_) {
                 reader_.DateTimeZoneHandling(*serializer.date_time_zone_handling_);
             }
@@ -402,6 +410,9 @@ private:
             reader_.MaxDepth(max_depth_);
             reader_.FloatParseHandling(float_parse_handling_);
             reader_.DateTimeZoneHandling(date_time_zone_handling_);
+            if (date_format_string_) {
+                reader_.DateFormatString(std::move(*date_format_string_));
+            }
         }
 
     private:
@@ -409,6 +420,7 @@ private:
         std::optional<int> max_depth_;
         reflect_json::FloatParseHandling float_parse_handling_;
         reflect_json::DateTimeZoneHandling date_time_zone_handling_;
+        std::optional<std::string> date_format_string_;
     };
 
     /// Gives the writer the serializer's settings that are set, for one call.
@@ -423,6 +435,10 @@ private:
             if (serializer.date_format_handling_) {
                 writer_.DateFormatHandling(*serializer.date_format_handling_);
             }
+            if (serializer.date_format_string_) {
+                date_format_string_ = writer.DateFormatString();
+                writer_.DateFormatString(*serializer.date_format_string_);
+            }
             if (serializer.date_time_zone_handling_) {
                 writer_.DateTimeZoneHandling(*serializer.date_time_zone_handling_);
             }
@@ -433,6 +449,9 @@ private:
             writer_.Formatting(formatting_);
             writer_.DateFormatHandling(date_format_handling_);
             writer_.DateTimeZoneHandling(date_time_zone_handling_);
+            if (date_format_string_) {
+                writer_.DateFormatString(std::move(*date_format_string_));
+            }
         }
 
     private:
@@ -440,6 +459,7 @@ private:
         reflect_json::Formatting formatting_;
         reflect_json::DateFormatHandling date_format_handling_;
         reflect_json::DateTimeZoneHandling date_time_zone_handling_;
+        std::optional<std::string> date_format_string_;
     };
 
     /// The serializer converters get while reading: this one, but without
@@ -467,6 +487,9 @@ private:
         }
         if (settings.DateFormatHandling) {
             date_format_handling_ = settings.DateFormatHandling;
+        }
+        if (settings.DateFormatString) {
+            date_format_string_ = settings.DateFormatString;
         }
         if (settings.DateTimeZoneHandling) {
             date_time_zone_handling_ = settings.DateTimeZoneHandling;
@@ -551,6 +574,7 @@ private:
     std::optional<bool> check_additional_content_;
     std::optional<reflect_json::FloatParseHandling> float_parse_handling_;
     std::optional<reflect_json::DateFormatHandling> date_format_handling_;
+    std::optional<std::string> date_format_string_;
     std::optional<reflect_json::DateTimeZoneHandling> date_time_zone_handling_;
     bool strict_mode_ = false;
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;

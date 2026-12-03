@@ -216,6 +216,12 @@ public:
     }
     void DateFormatHandling(reflect_json::DateFormatHandling value) noexcept { date_format_handling_ = value; }
 
+    /// The pattern dates are written by, which wins over
+    /// DateFormatHandling(); see DateTime::ToString(). Empty, the default,
+    /// for none.
+    [[nodiscard]] const std::string& DateFormatString() const noexcept { return date_format_string_; }
+    void DateFormatString(std::string value) noexcept { date_format_string_ = std::move(value); }
+
     /// What dates are converted to before they are written. The default is
     /// DateTimeZoneHandling::RoundtripKind: they stay as they are.
     [[nodiscard]] reflect_json::DateTimeZoneHandling DateTimeZoneHandling() const noexcept {
@@ -273,6 +279,7 @@ private:
     state current_state_ = state::start;
     reflect_json::Formatting formatting_ = reflect_json::Formatting::None;
     reflect_json::DateFormatHandling date_format_handling_ = reflect_json::DateFormatHandling::IsoDateFormat;
+    std::string date_format_string_;
     reflect_json::DateTimeZoneHandling date_time_zone_handling_ = reflect_json::DateTimeZoneHandling::RoundtripKind;
     reflect_json::FloatFormatHandling float_format_handling_ = reflect_json::FloatFormatHandling::String;
     reflect_json::StringEscapeHandling string_escape_handling_ = reflect_json::StringEscapeHandling::Default;

@@ -107,6 +107,30 @@ public:
     /// millisecond are dropped, and an Unspecified time is written as UTC.
     [[nodiscard]] std::string ToString(DateFormatHandling format) const;
 
+    /// The text by a pattern. An empty pattern gives ISO 8601. The parts are:
+    ///
+    /// - `yyyy` `yy` year, `MM` `M` month, `MMMM` `MMM` its English name,
+    ///   `dd` `d` day, `dddd` `ddd` the weekday's English name;
+    /// - `HH` `H` hour, `hh` `h` hour from 1 to 12, `tt` `t` AM or PM,
+    ///   `mm` `m` minute, `ss` `s` second;
+    /// - `f` to `fffffffff` digits of a second, `F` to `FFFFFFFFF` the same
+    ///   without trailing zeros, nor a point before them if none are left;
+    /// - `zzz` `zz` `z` offset, `K` the offset, `Z` or nothing by the kind;
+    /// - `g` the era, `A.D.`;
+    /// - text in quotes, a character after `\`, and any other character:
+    ///   itself. `%` before a single letter makes it a part.
+    ///
+    /// The single letters `o`, `s` and `u` are the round-trip, sortable and
+    /// universal patterns. Any other single letter, an unfinished quote and
+    /// more than nine digits throw std::invalid_argument.
+    [[nodiscard]] std::string ToString(std::string_view format) const;
+
+    /// Parses text that has the given pattern; see ToString(). Parts of the
+    /// date that the pattern doesn't have are those of 0001-01-01, and a
+    /// two-digit year is from 1950 to 2049. Gives no value for any other
+    /// text, and throws std::invalid_argument for a bad pattern.
+    [[nodiscard]] static std::optional<DateTime> TryParseExact(std::string_view text, std::string_view format);
+
     friend bool operator==(const DateTime&, const DateTime&) = default;
 
 private:
