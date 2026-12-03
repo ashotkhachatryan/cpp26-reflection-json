@@ -92,6 +92,12 @@ struct JsonObject {
     /// it takes no arguments and returns the class. Reading then fills the
     /// new value in, in place of choosing a constructor.
     std::meta::info Factory = {};
+    /// Whether public const methods without parameters are properties, read
+    /// through setters found by name: `T x() const` with `void x(T)`, and
+    /// `T get_x() const` with `void set_x(T)`. A JsonIgnore on a getter leaves
+    /// it out. Methods marked JsonGetter or JsonSetter are properties either
+    /// way.
+    bool Accessors = false;
 };
 
 namespace detail {

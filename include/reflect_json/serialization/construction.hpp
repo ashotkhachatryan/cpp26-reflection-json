@@ -264,7 +264,9 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     for (std::size_t i = 0; i < parameter_count; ++i) {
         parameter_property[i] = no_member;
         for (std::size_t p = 0; p < properties.size(); ++p) {
-            if (properties[p].member_index == parameter_entries<T>[i].member) {
+            if (properties[p].member_index == parameter_entries<T>[i].member ||
+                (parameter_entries<T>[i].member == no_member &&
+                 properties[p].property_name == parameter_entries<T>[i].name)) {
                 parameter_property[i] = p;
                 set_by_parameter[p] = true;
             }

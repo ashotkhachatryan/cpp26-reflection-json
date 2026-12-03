@@ -596,6 +596,50 @@ void end_property(const JsonReader& reader, T& out, const runtime_property& prop
     }
 }
 
+template <typename T, std::size_t I>
+void read_accessor(JsonReader& reader, void* object, const runtime_property& property,
+                   const serialization_context& context) {
+    if constexpr (accessors_of<T>.accessors[I].setter != std::meta::info{}) {
+        using M = setter_value_t<T, I>;
+        constexpr std::meta::info annotation = converter_annotation(accessor_method<T, I>);
+        constexpr bool converted = annotation != std::meta::info{};
+        if (!(converted ? read_skipping_comments(reader) : advance_for<M>(reader, context))) {
+            throw_serialization_error(reader, "Unexpected end when deserializing value.");
+        }
+        const JsonToken token = reader.TokenType();
+        if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
+            property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
+            return;
+        }
+        if constexpr (converted) {
+            const JsonConverter<M>& converter =
+                converter_from<M, std::remove_cv_t<typename[:std::meta::type_of(annotation):]>>();
+            if (converter.CanRead()) {
+                call_setter<T, I>(object, converter.ReadJson(reader, nullptr, serializer_of(context)));
+                return;
+            }
+        }
+        M value = create_value<M>(reader, context);
+        if constexpr (deeply_equality_comparable<M>() && std::is_default_constructible_v<M>) {
+            const DefaultValueHandling handling = property.resolved_default_value_handling(context);
+            if (has_flag(handling, DefaultValueHandling::Ignore) &&
+                !has_flag(handling, DefaultValueHandling::Populate) && token != JsonToken::StartObject &&
+                token != JsonToken::StartArray && value == accessor_default<T, I, M>()) {
+                return;
+            }
+        }
+        call_setter<T, I>(object, std::move(value));
+    } else if constexpr (accessors_of<T>.accessors[I].filler != std::meta::info{}) {
+        constexpr auto method = &[:accessors_of<T>.accessors[I].filler:];
+        auto& target = (static_cast<T*>(object)->*method)();
+        using M = std::remove_cvref_t<decltype(target)>;
+        read_property_value(reader, target, property, context, accessor_default<T, I, M>());
+    } else {
+        // A getter alone is written but never read.
+        reader.Skip();
+    }
+}
+
 template <typename T>
 void read_extension_data(JsonReader& reader, void* object, const std::string& name,
                          const serialization_context& context) {

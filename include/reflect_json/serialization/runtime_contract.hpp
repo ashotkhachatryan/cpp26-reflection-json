@@ -5,6 +5,7 @@
 
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
+#include <reflect_json/serialization/accessors.hpp>
 #include <reflect_json/serialization/conditional.hpp>
 #include <reflect_json/serialization/extension_data.hpp>
 #include <reflect_json/serialization/annotations.hpp>
@@ -55,7 +56,7 @@ struct runtime_property {
     /// Pass them address_in(object).
     std::size_t offset = 0;
 
-    /// Writes the member.
+    /// Writes the member. Null for a setter without a getter.
     void (*write)(JsonWriter& writer, const void* address, const serialization_context& context) = nullptr;
     /// Reads the value after the property name into the member, following
     /// this property's settings.
@@ -159,6 +160,11 @@ void write_member(JsonWriter& writer, const void* object, const serialization_co
 template <typename T, std::size_t I>
 void read_member(JsonReader& reader, void* object, const runtime_property& property,
                  const serialization_context& context);
+template <typename T, std::size_t I>
+void write_accessor(JsonWriter& writer, const void* object, const serialization_context& context);
+template <typename T, std::size_t I>
+void read_accessor(JsonReader& reader, void* object, const runtime_property& property,
+                   const serialization_context& context);
 template <typename T>
 void write_extension_data(JsonWriter& writer, const void* object, const serialization_context& context);
 template <typename T>
@@ -393,6 +399,89 @@ consteval member_summary summarize_member(std::meta::info type, std::meta::info 
             .offset = shared ? offset : 0};
 }
 
+/// The default value of getter I's property.
+template <typename T, std::size_t I, typename M>
+const M& accessor_default() {
+    constexpr std::meta::info annotation = default_value_annotation(accessor_method<T, I>);
+    if constexpr (annotation == std::meta::info{}) {
+        return value_initialized<M>();
+    } else {
+        using A = std::remove_cv_t<typename[:std::meta::type_of(annotation):]>;
+        static const M value = M(std::meta::extract<A>(annotation).Value);
+        return value;
+    }
+}
+
+template <typename T, std::size_t I>
+bool accessor_is_null(const void* object) {
+    decltype(auto) value = call_getter<T, I>(object);
+    return is_null_at<std::remove_cvref_t<decltype(value)>>(std::addressof(value));
+}
+
+template <typename T, std::size_t I>
+bool accessor_equals_default(const void* object) {
+    using M = std::remove_cvref_t<decltype(call_getter<T, I>(object))>;
+    if constexpr (deeply_equality_comparable<M>() && std::is_default_constructible_v<M>) {
+        return call_getter<T, I>(object) == accessor_default<T, I, M>();
+    } else {
+        return false;
+    }
+}
+
+template <typename T, std::size_t I>
+void set_accessor_default(void* object) {
+    if constexpr (accessors_of<T>.accessors[I].setter != std::meta::info{}) {
+        using M = setter_value_t<T, I>;
+        if constexpr (std::is_default_constructible_v<M> && std::is_copy_constructible_v<M>) {
+            call_setter<T, I>(object, M(accessor_default<T, I, M>()));
+        }
+    }
+}
+
+/// The property for accessor I of T.
+template <typename T, std::size_t I>
+runtime_property make_accessor_property() {
+    constexpr std::meta::info method = accessor_method<T, I>;
+    constexpr bool has_getter = accessors_of<T>.accessors[I].getter != std::meta::info{};
+    constexpr bool writable = accessors_of<T>.accessors[I].setter != std::meta::info{} ||
+                              accessors_of<T>.accessors[I].filler != std::meta::info{};
+    constexpr const char* name = accessors_of<T>.accessors[I].name;
+    constexpr const char* underlying_name = accessors_of<T>.accessors[I].underlying_name;
+    constexpr JsonProperty annotation = json_property_of(method);
+    constexpr bool required = is_marked_required(method);
+    constexpr setting<Required> item_required = [] consteval { return json_object_of(^^T).ItemRequired; }();
+    constexpr setting<NullValueHandling> item_null = [] consteval {
+        return json_object_of(^^T).ItemNullValueHandling;
+    }();
+    runtime_property property;
+    property.property_name = name;
+    property.underlying_name = underlying_name;
+    property.member_index = object_contract<T>::members.size() + I;
+    property.writable = writable;
+    property.required = required ? setting<Required>(Required::Always)
+                        : annotation.Required.has_value ? annotation.Required
+                                                        : item_required;
+    property.order = annotation.Order;
+    property.null_value_handling = annotation.NullValueHandling.has_value ? annotation.NullValueHandling : item_null;
+    property.default_value_handling = annotation.DefaultValueHandling;
+    property.object_creation_handling = annotation.ObjectCreationHandling;
+    if constexpr (has_getter) {
+        property.write = &write_accessor<T, I>;
+        property.is_null = &accessor_is_null<T, I>;
+        property.equals_default = &accessor_equals_default<T, I>;
+    }
+    property.read = &read_accessor<T, I>;
+    property.set_default = &set_accessor_default<T, I>;
+    if constexpr (!conditions<T>.empty()) {
+        constexpr std::meta::info should_serialize =
+            find_condition<T>("ShouldSerialize", std::string_view(accessors_of<T>.accessors[I].underlying_name), "");
+        if constexpr (should_serialize != std::meta::info{}) {
+            property.should_serialize = &call_should_serialize<T, should_serialize>;
+        }
+    }
+    return property;
+}
+
 /// Builds the runtime contract of T from its compile-time contract.
 template <typename T>
 runtime_object_contract make_runtime_contract() {
@@ -456,6 +545,10 @@ runtime_object_contract make_runtime_contract() {
         }
         properties.push_back(std::move(property));
     }
+    static_assert(accessors_of<T>.error[0] == '\0', std::string_view(accessors_of<T>.error));
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+        (properties.push_back(make_accessor_property<T, I>()), ...);
+    }(std::make_index_sequence<accessors_of<T>.accessors.size()>());
     // Members with an Order follow those without, which count as -1, in
     // order; equal orders keep their declaration order.
     std::ranges::stable_sort(properties, {}, [](const runtime_property& p) { return p.order.value_or(-1); });

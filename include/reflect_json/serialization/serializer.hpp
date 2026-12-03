@@ -126,6 +126,9 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
     call_callbacks<OnSerializing>(value);
     writer.WriteStartObject();
     for (const runtime_property& property : runtime_contract_of<T>().properties()) {
+        if (property.write == nullptr) {
+            continue;
+        }
         if ((property.should_serialize != nullptr && !property.should_serialize(&value)) ||
             (property.get_is_specified != nullptr && !property.get_is_specified(&value))) {
             continue;
@@ -159,6 +162,22 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
     }
     writer.WriteEndObject();
     call_callbacks<OnSerialized>(value);
+}
+
+template <typename T, std::size_t I>
+void write_accessor(JsonWriter& writer, const void* object, const serialization_context& context) {
+    constexpr std::meta::info annotation = converter_annotation(accessor_method<T, I>);
+    decltype(auto) value = call_getter<T, I>(object);
+    using M = std::remove_cvref_t<decltype(value)>;
+    if constexpr (annotation != std::meta::info{}) {
+        const JsonConverter<M>& converter =
+            converter_from<M, std::remove_cv_t<typename[:std::meta::type_of(annotation):]>>();
+        if (converter.CanWrite()) {
+            converter.WriteJson(writer, value, serializer_of(context));
+            return;
+        }
+    }
+    write_value<M>(writer, value, context);
 }
 
 template <typename T>

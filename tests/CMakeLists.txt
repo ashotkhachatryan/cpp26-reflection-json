@@ -39,6 +39,7 @@ add_executable(reflect_json_tests
   dom/jtoken_writer_test.cpp
   converters/string_enum_converter_test.cpp
   serialization/annotations_test.cpp
+  serialization/accessors_test.cpp
   serialization/callbacks_test.cpp
   serialization/conditional_test.cpp
   serialization/constructor_test.cpp
@@ -130,6 +131,12 @@ add_compile_fail_test(callback_returns compile_fail/callback_returns.cpp
   "reflect_json: the callback .* must return void")
 add_compile_fail_test(extension_data_not_a_map compile_fail/extension_data_not_a_map.cpp
   "reflect_json: JsonExtensionData needs a map with std::string keys")
+add_compile_fail_test(accessor_two_setters compile_fail/accessor_two_setters.cpp
+  "has more than one setter")
+add_compile_fail_test(accessor_getter_not_const compile_fail/accessor_getter_not_const.cpp
+  "can't be a JsonGetter")
+add_compile_fail_test(accessor_name_clash compile_fail/accessor_name_clash.cpp
+  "is used twice in")
 
 if(TARGET reflect_json_example)
   # The example must run and reach its last line.
