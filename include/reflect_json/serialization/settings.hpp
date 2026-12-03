@@ -51,6 +51,10 @@ struct JsonSerializerSettings {
     /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
     std::optional<reflect_json::FloatParseHandling> FloatParseHandling = {};
 
+    /// Whether strings that look like dates are read as dates where the type
+    /// doesn't say, such as in a tree. Unset keeps the reader's own.
+    std::optional<reflect_json::DateParseHandling> DateParseHandling = {};
+
     /// How dates are written. Unset keeps the writer's own.
     std::optional<reflect_json::DateFormatHandling> DateFormatHandling = {};
 

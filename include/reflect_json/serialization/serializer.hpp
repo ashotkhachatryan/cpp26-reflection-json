@@ -295,6 +295,14 @@ public:
         float_parse_handling_ = value;
     }
 
+    /// The DateParseHandling given to the reader while reading, if set.
+    [[nodiscard]] std::optional<reflect_json::DateParseHandling> DateParseHandling() const noexcept {
+        return date_parse_handling_;
+    }
+    void DateParseHandling(std::optional<reflect_json::DateParseHandling> value) noexcept {
+        date_parse_handling_ = value;
+    }
+
     /// The DateFormatHandling given to the writer while serializing, if set.
     [[nodiscard]] std::optional<reflect_json::DateFormatHandling> DateFormatHandling() const noexcept {
         return date_format_handling_;
@@ -389,12 +397,16 @@ private:
     public:
         reader_scope(JsonReader& reader, const JsonSerializer& serializer)
             : reader_(reader), max_depth_(reader.MaxDepth()), float_parse_handling_(reader.FloatParseHandling()),
+              date_parse_handling_(reader.DateParseHandling()),
               date_time_zone_handling_(reader.DateTimeZoneHandling()) {
             if (serializer.max_depth_.has_value) {
                 reader_.MaxDepth(serializer.max_depth_.value);
             }
             if (serializer.float_parse_handling_) {
                 reader_.FloatParseHandling(*serializer.float_parse_handling_);
+            }
+            if (serializer.date_parse_handling_) {
+                reader_.DateParseHandling(*serializer.date_parse_handling_);
             }
             if (serializer.date_format_string_) {
                 date_format_string_ = reader.DateFormatString();
@@ -409,6 +421,7 @@ private:
         ~reader_scope() {
             reader_.MaxDepth(max_depth_);
             reader_.FloatParseHandling(float_parse_handling_);
+            reader_.DateParseHandling(date_parse_handling_);
             reader_.DateTimeZoneHandling(date_time_zone_handling_);
             if (date_format_string_) {
                 reader_.DateFormatString(std::move(*date_format_string_));
@@ -419,6 +432,7 @@ private:
         JsonReader& reader_;
         std::optional<int> max_depth_;
         reflect_json::FloatParseHandling float_parse_handling_;
+        reflect_json::DateParseHandling date_parse_handling_;
         reflect_json::DateTimeZoneHandling date_time_zone_handling_;
         std::optional<std::string> date_format_string_;
     };
@@ -484,6 +498,9 @@ private:
         }
         if (settings.FloatParseHandling) {
             float_parse_handling_ = settings.FloatParseHandling;
+        }
+        if (settings.DateParseHandling) {
+            date_parse_handling_ = settings.DateParseHandling;
         }
         if (settings.DateFormatHandling) {
             date_format_handling_ = settings.DateFormatHandling;
@@ -573,6 +590,7 @@ private:
     detail::setting<std::optional<int>> max_depth_;
     std::optional<bool> check_additional_content_;
     std::optional<reflect_json::FloatParseHandling> float_parse_handling_;
+    std::optional<reflect_json::DateParseHandling> date_parse_handling_;
     std::optional<reflect_json::DateFormatHandling> date_format_handling_;
     std::optional<std::string> date_format_string_;
     std::optional<reflect_json::DateTimeZoneHandling> date_time_zone_handling_;

@@ -656,6 +656,12 @@ void JsonTextReader::match_literal(std::string_view literal, std::string_view er
 void JsonTextReader::parse_string(char quote) {
     ++pos_;
     std::string value = read_string(quote);
+    if (read_type_ == read_type::read && DateParseHandling() == reflect_json::DateParseHandling::DateTime) {
+        if (const auto date = ParseDate(value)) {
+            SetToken(JsonToken::Date, *date);
+            return;
+        }
+    }
     SetToken(JsonToken::String, std::move(value));
     QuoteChar(quote);
 }

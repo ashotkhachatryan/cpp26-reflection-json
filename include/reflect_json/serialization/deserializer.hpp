@@ -205,6 +205,27 @@ struct nullable_value<std::shared_ptr<T>> {
     using type = T;
 };
 
+/// Whether one of a variant's alternatives is a date or a tree, which may
+/// hold dates.
+template <typename V>
+struct has_date_alternative;
+template <typename... Ts>
+struct has_date_alternative<std::variant<Ts...>>
+    : std::bool_constant<(... || (category_of<Ts> == type_category::date || category_of<Ts> == type_category::token))> {
+};
+
+/// Reads past comments to the next value, without looking for dates.
+inline bool read_without_dates(JsonReader& reader) {
+    struct scope {
+        JsonReader& reader;
+        DateParseHandling previous = reader.DateParseHandling();
+        ~scope() { reader.DateParseHandling(previous); }
+    };
+    const scope restore{reader};
+    reader.DateParseHandling(DateParseHandling::None);
+    return read_skipping_comments(reader);
+}
+
 /// Moves to the next value, reading it the way T wants: typed reads for
 /// strings, booleans, doubles, bytes and signed integers, so that their
 /// conversions (such as `"12"` to 12) happen in the reader. Returns false
@@ -212,7 +233,14 @@ struct nullable_value<std::shared_ptr<T>> {
 template <typename T>
 bool advance_for(JsonReader& reader, const serialization_context& context) {
     constexpr type_category category = category_of<T>;
-    if constexpr (has_type_converter<T> || category == type_category::variant) {
+    if constexpr (!has_type_converter<T> && category == type_category::variant) {
+        if constexpr (!has_date_alternative<T>::value) {
+            // Text that looks like a date stays as it is.
+            return read_without_dates(reader);
+        } else {
+            return read_skipping_comments(reader);
+        }
+    } else if constexpr (has_type_converter<T>) {
         // A converter reads the tokens as they are, and a variant picks its
         // alternative by the token.
         return read_skipping_comments(reader);
@@ -1036,9 +1064,18 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
         } else if constexpr (category == type_category::primitive) {
             read_integer(reader, out);
         } else if constexpr (std::same_as<T, std::string>) {
-            out = std::get<std::string>(reader.Value());
+            // Text, or another value when the token was read as it is.
+            if (const auto* text = std::get_if<std::string>(&reader.Value())) {
+                out = *text;
+            } else if (is_primitive_token(token) && token != JsonToken::Bytes) {
+                out = token == JsonToken::Boolean ? (std::get<bool>(reader.Value()) ? "true" : "false")
+                                                  : describe_current_value(reader);
+            } else {
+                throw_conversion_error<T>(reader);
+            }
         } else if constexpr (std::same_as<T, char>) {
-            const auto& text = std::get<std::string>(reader.Value());
+            const auto* held = std::get_if<std::string>(&reader.Value());
+            const std::string_view text = held != nullptr ? std::string_view(*held) : std::string_view();
             if (text.size() != 1) {
                 throw_conversion_error<T>(reader);
             }
@@ -1047,6 +1084,9 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             static_assert(always_false_reading<T>, "reflect_json: views and C strings can't be deserialized into; "
                                                    "use std::string");
         } else if constexpr (category == type_category::bytes) {
+            if (!std::holds_alternative<std::vector<std::uint8_t>>(reader.Value())) {
+                throw_conversion_error<T>(reader);
+            }
             const auto& bytes = std::get<std::vector<std::uint8_t>>(reader.Value());
             out.assign(reinterpret_cast<const typename T::value_type*>(bytes.data()),
                        reinterpret_cast<const typename T::value_type*>(bytes.data() + bytes.size()));

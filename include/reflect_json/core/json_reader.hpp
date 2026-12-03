@@ -39,6 +39,12 @@ enum class FloatParseHandling {
     Decimal = 1, ///< A Decimal, with every digit. NaN and the infinities are errors.
 };
 
+/// Whether strings that look like dates are read as dates.
+enum class DateParseHandling {
+    None = 0,     ///< They are strings.
+    DateTime = 1, ///< They are Date tokens, holding a DateTime.
+};
+
 /// Reads JSON one token at a time, forward only.
 ///
 /// Subclasses implement `Read()` and report each token with `SetToken()`; this
@@ -186,6 +192,13 @@ public:
     [[nodiscard]] reflect_json::FloatParseHandling FloatParseHandling() const noexcept { return float_parse_handling_; }
     void FloatParseHandling(reflect_json::FloatParseHandling value) noexcept { float_parse_handling_ = value; }
 
+    /// Whether Read() gives Date tokens for strings that are dates by
+    /// DateTime::TryParse() or DateFormatString(). The default is
+    /// DateParseHandling::DateTime. Typed reads such as ReadAsString() don't
+    /// look for dates.
+    [[nodiscard]] reflect_json::DateParseHandling DateParseHandling() const noexcept { return date_parse_handling_; }
+    void DateParseHandling(reflect_json::DateParseHandling value) noexcept { date_parse_handling_ = value; }
+
     /// What dates are converted to. The default is
     /// DateTimeZoneHandling::RoundtripKind: they stay as they are.
     [[nodiscard]] reflect_json::DateTimeZoneHandling DateTimeZoneHandling() const noexcept {
@@ -280,6 +293,7 @@ private:
     bool has_exceeded_max_depth_ = false;
     reflect_json::FloatParseHandling float_parse_handling_ = reflect_json::FloatParseHandling::Double;
     reflect_json::DateTimeZoneHandling date_time_zone_handling_ = reflect_json::DateTimeZoneHandling::RoundtripKind;
+    reflect_json::DateParseHandling date_parse_handling_ = reflect_json::DateParseHandling::DateTime;
     std::string date_format_string_;
     bool support_multiple_content_ = false;
     char quote_char_ = '\0';
