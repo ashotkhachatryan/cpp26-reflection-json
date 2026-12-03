@@ -275,6 +275,8 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     std::size_t argument_count = 0;
     std::vector<presence> presences(properties.size(), presence::none);
     std::vector<std::pair<const runtime_property*, std::string>> later;
+    // And the properties for the extension data, with their names.
+    std::vector<std::pair<std::string, std::string>> extension;
     bool ended = false;
     while (read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
@@ -305,6 +307,16 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
         } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
             throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
                                                   type_name<T> + "'");
+        } else if (contract.read_extension_data != nullptr) {
+            std::string extension_name = name;
+            if (!reader.Read()) {
+                break;
+            }
+            std::string text;
+            JsonTextWriter writer(text);
+            writer.WriteToken(reader);
+            writer.Close();
+            extension.emplace_back(std::move(extension_name), std::move(text));
         } else {
             reader.Skip();
         }
@@ -319,6 +331,10 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     for (const auto& [property, text] : later) {
         JsonTextReader value_reader(text);
         property->read(value_reader, property->address_in(&result), *property, context);
+    }
+    for (const auto& [name, text] : extension) {
+        JsonTextReader value_reader(text);
+        contract.read_extension_data(value_reader, &result, name, context);
     }
     for (std::size_t i = 0; i < properties.size(); ++i) {
         end_property(reader, result, properties[i], presences[i], context, !set_by_parameter[i]);

@@ -48,6 +48,7 @@ add_executable(reflect_json_tests
   serialization/date_test.cpp
   serialization/decimal_test.cpp
   serialization/dom_test.cpp
+  serialization/extension_data_test.cpp
   serialization/strict_mode_test.cpp
   serialization/contract_test.cpp
   serialization/converter_test.cpp
@@ -127,6 +128,8 @@ add_compile_fail_test(callback_static compile_fail/callback_static.cpp
   "reflect_json: the callback .* can't be static")
 add_compile_fail_test(callback_returns compile_fail/callback_returns.cpp
   "reflect_json: the callback .* must return void")
+add_compile_fail_test(extension_data_not_a_map compile_fail/extension_data_not_a_map.cpp
+  "reflect_json: JsonExtensionData needs a map with std::string keys")
 
 if(TARGET reflect_json_example)
   # The example must run and reach its last line.

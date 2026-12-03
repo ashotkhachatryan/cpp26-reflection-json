@@ -597,6 +597,18 @@ void end_property(const JsonReader& reader, T& out, const runtime_property& prop
 }
 
 template <typename T>
+void read_extension_data(JsonReader& reader, void* object, const std::string& name,
+                         const serialization_context& context) {
+    constexpr std::meta::info member = extension_data_of<T>;
+    auto& map = static_cast<T*>(object)->[:member:];
+    using V = typename std::remove_cvref_t<decltype(map)>::mapped_type;
+    if (!advance_for<V>(reader, context)) {
+        throw_serialization_error(reader, "Unexpected end when deserializing object.");
+    }
+    map.insert_or_assign(name, create_value<V>(reader, context));
+}
+
+template <typename T>
 void read_object(JsonReader& reader, T& out, const serialization_context& context) {
     if (reader.TokenType() != JsonToken::StartObject) {
         if (reader.TokenType() == JsonToken::StartArray) {
@@ -640,6 +652,8 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
             throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
                                                   type_name<T> + "'");
+        } else if (contract.read_extension_data != nullptr) {
+            contract.read_extension_data(reader, &out, std::string(name), context);
         } else {
             // Properties without a member are skipped.
             reader.Skip();

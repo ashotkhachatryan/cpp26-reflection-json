@@ -6,6 +6,7 @@
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/serialization/conditional.hpp>
+#include <reflect_json/serialization/extension_data.hpp>
 #include <reflect_json/serialization/annotations.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/settings.hpp>
@@ -114,6 +115,14 @@ public:
     /// The class's MissingMemberHandling, if its JsonObject sets one.
     setting<MissingMemberHandling> missing_member_handling;
 
+    /// Writes the entries of the extension data of the object at `object`.
+    /// Null if there are none to write.
+    void (*write_extension_data)(JsonWriter& writer, const void* object, const serialization_context& context) = nullptr;
+    /// Reads the value after the property name `name` into the extension
+    /// data. Null if it isn't read.
+    void (*read_extension_data)(JsonReader& reader, void* object, const std::string& name,
+                                const serialization_context& context) = nullptr;
+
     /// What happens to a JSON property that matches no member: the class's
     /// setting, else the call's.
     [[nodiscard]] MissingMemberHandling resolved_missing_member_handling(const serialization_context& context) const noexcept {
@@ -150,6 +159,11 @@ void write_member(JsonWriter& writer, const void* object, const serialization_co
 template <typename T, std::size_t I>
 void read_member(JsonReader& reader, void* object, const runtime_property& property,
                  const serialization_context& context);
+template <typename T>
+void write_extension_data(JsonWriter& writer, const void* object, const serialization_context& context);
+template <typename T>
+void read_extension_data(JsonReader& reader, void* object, const std::string& name,
+                         const serialization_context& context);
 template <typename M>
 void write_at(JsonWriter& writer, const void* address, const serialization_context& context);
 template <typename M>
@@ -447,6 +461,22 @@ runtime_object_contract make_runtime_contract() {
     std::ranges::stable_sort(properties, {}, [](const runtime_property& p) { return p.order.value_or(-1); });
     runtime_object_contract contract(std::move(properties));
     contract.missing_member_handling = missing_member_handling;
+    if constexpr (extension_data_of<T> != std::meta::info{}) {
+        constexpr std::meta::info member = extension_data_of<T>;
+        using M = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+        static_assert(is_extension_map<M>, "reflect_json: JsonExtensionData needs a map with std::string keys");
+        constexpr JsonExtensionData data = [] consteval {
+            return std::meta::extract<JsonExtensionData>(annotations_of_type<JsonExtensionData>(extension_data_of<T>)[0]);
+        }();
+        if constexpr (data.WriteData) {
+            contract.write_extension_data = &write_extension_data<T>;
+        }
+        if constexpr (data.ReadData) {
+            static_assert(is_writable_member(member), "reflect_json: JsonExtensionData can't be read into a const or "
+                                                      "reference member; set ReadData to false");
+            contract.read_extension_data = &read_extension_data<T>;
+        }
+    }
     return contract;
 }
 

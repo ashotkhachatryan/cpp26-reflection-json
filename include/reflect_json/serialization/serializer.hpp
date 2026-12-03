@@ -154,8 +154,21 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
         writer.WritePropertyName(property.property_name);
         property.write(writer, address, context);
     }
+    if (const auto write = runtime_contract_of<T>().write_extension_data) {
+        write(writer, &value, context);
+    }
     writer.WriteEndObject();
     call_callbacks<OnSerialized>(value);
+}
+
+template <typename T>
+void write_extension_data(JsonWriter& writer, const void* object, const serialization_context& context) {
+    constexpr std::meta::info member = extension_data_of<T>;
+    const auto strategy = naming_strategy_of<T>();
+    for (const auto& [name, value] : static_cast<const T*>(object)->[:member:]) {
+        writer.WritePropertyName(strategy.GetExtensionDataName(name));
+        write_value(writer, value, context);
+    }
 }
 
 template <typename T>

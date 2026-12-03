@@ -41,6 +41,18 @@ struct JsonProperty {
 /// Leaves a member out of serialization entirely.
 struct JsonIgnore {};
 
+/// Marks the map that holds an object's JSON properties without a member:
+/// `[[=JsonExtensionData{}]] std::map<std::string, std::unique_ptr<JToken>> Rest;`
+/// The map's keys are strings; its values can have any type the JSON fits.
+/// The member may be private. A derived class's is used rather than a
+/// base's.
+struct JsonExtensionData {
+    /// Whether the map's entries are written, after the other properties.
+    bool WriteData = true;
+    /// Whether properties without a member are read into the map.
+    bool ReadData = true;
+};
+
 /// Makes a member required: it must be present and not null.
 struct JsonRequired {};
 
@@ -223,8 +235,11 @@ inline const JsonSerializer& serializer_of(const serialization_context& context)
     return context.serializer != nullptr ? *context.serializer : default_serializer();
 }
 
-/// Whether the member is left out with JsonIgnore.
-consteval bool is_ignored(std::meta::info member) { return has_annotation<JsonIgnore>(member); }
+/// Whether the member isn't a JSON property: it has JsonIgnore, or holds
+/// extension data.
+consteval bool is_ignored(std::meta::info member) {
+    return has_annotation<JsonIgnore>(member) || has_annotation<JsonExtensionData>(member);
+}
 
 /// Whether the member is marked JsonRequired.
 consteval bool is_marked_required(std::meta::info member) { return has_annotation<JsonRequired>(member); }
