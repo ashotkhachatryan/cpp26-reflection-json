@@ -18,8 +18,7 @@ namespace reflect_json {
 ///
 /// The text must stay alive while the reader uses it. Strings must be UTF-8.
 ///
-/// By default the reader is strict: it accepts RFC 8259 JSON only, and an
-/// unexpected end of input throws. With StrictMode(false) it is lenient:
+/// By default the reader is lenient. Besides RFC 8259 JSON it accepts:
 ///
 /// - `/* */` and `//` comments are read as Comment tokens;
 /// - strings may be in single quotes, hold control characters such as line
@@ -33,7 +32,11 @@ namespace reflect_json {
 ///   with the decimal point;
 /// - `new Name(...)` is a constructor;
 /// - any Unicode whitespace, and NUL characters, may separate tokens;
-/// - Read() returns false at the end of the input, even inside a container.
+/// - an end inside a container: Read() returns false at the end of the
+///   input wherever it is.
+///
+/// With StrictMode(true) it accepts RFC 8259 JSON only, and an unexpected
+/// end of input throws.
 ///
 /// Bytes inside strings must be valid UTF-8; an invalid sequence throws.
 /// Escape sequences are decoded to UTF-8. A `\u` escape for half of a
@@ -62,7 +65,7 @@ public:
     JsonTextReader(JsonTextReader&&) noexcept = default;
     JsonTextReader& operator=(JsonTextReader&&) noexcept = default;
 
-    /// Whether only RFC 8259 JSON is accepted. The default is true.
+    /// Whether only RFC 8259 JSON is accepted. The default is false.
     [[nodiscard]] bool StrictMode() const noexcept { return strict_; }
     void StrictMode(bool value) noexcept { strict_ = value; }
 
@@ -203,7 +206,7 @@ private:
     std::size_t line_start_ = 0;
     int line_number_ = 1;
     read_type read_type_ = read_type::read;
-    bool strict_ = true;
+    bool strict_ = false;
 };
 
 } // namespace reflect_json

@@ -45,6 +45,11 @@ struct JsonSerializerSettings {
     /// MissingMemberHandling::Ignore. A class's JsonObject setting wins.
     std::optional<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
 
+    /// Whether JSON text must follow RFC 8259: no comments, single quotes,
+    /// trailing commas and so on (see JsonTextReader). Unset means false.
+    /// Used by JsonConvert, which creates the reader.
+    std::optional<bool> StrictMode = {};
+
     /// Converters for the types they convert (see JsonConverter::CanConvert),
     /// checked in order. A member's or a type's own converter wins. These
     /// come before the converters in DefaultSettings().

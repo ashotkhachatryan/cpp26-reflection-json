@@ -76,6 +76,8 @@ struct JsonLoadSettings {
     reflect_json::LineInfoHandling LineInfoHandling = reflect_json::LineInfoHandling::Load;
     reflect_json::DuplicatePropertyNameHandling DuplicatePropertyNameHandling =
         reflect_json::DuplicatePropertyNameHandling::Replace;
+    /// Whether Parse accepts RFC 8259 JSON only.
+    bool StrictMode = false;
 };
 
 /// How names are compared.

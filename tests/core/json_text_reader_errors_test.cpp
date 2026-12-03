@@ -1,5 +1,7 @@
 // M1.6: error messages, paths and positions for malformed input.
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -13,7 +15,7 @@ using namespace reflect_json;
 namespace {
 
 std::string error_of(std::string_view json, int max_depth = 64) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     reader.MaxDepth(max_depth);
     try {
         while (reader.Read()) {
@@ -66,7 +68,7 @@ TEST_CASE("MaxDepth errors in text", "[json_text_reader][errors]") {
     CHECK(error_of("[[]]", 1) == "The reader's MaxDepth of 1 has been exceeded. Path '[0]', line 1, position 2.");
 
     // Each container that goes too deep throws once; reading goes on.
-    JsonTextReader reader("[[[[]]],[[]]]");
+    strict_text_reader reader("[[[[]]],[[]]]");
     reader.MaxDepth(1);
     REQUIRE(reader.Read());
     CHECK(reader.Depth() == 0);

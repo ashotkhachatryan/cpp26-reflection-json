@@ -1,6 +1,8 @@
 // M1.4: reading numbers.
 #include <reflect_json/core/big_integer.hpp>
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,7 +20,7 @@ namespace {
 
 // Reads a document that is a single value and returns the reader on it.
 TokenValue read_single(std::string_view json, JsonToken expected) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     REQUIRE(reader.Read());
     REQUIRE(reader.TokenType() == expected);
     TokenValue value = reader.Value();
@@ -35,7 +37,7 @@ std::int64_t read_int64(std::string_view json) {
 }
 
 std::string error_of(std::string_view json) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     try {
         while (reader.Read()) {
         }
@@ -65,7 +67,7 @@ TEST_CASE("integers above INT64_MAX are read as uint64", "[json_text_reader][num
 }
 
 TEST_CASE("ValueType tells int64 and uint64 apart", "[json_text_reader][numbers]") {
-    JsonTextReader reader("[1,18446744073709551615]");
+    strict_text_reader reader("[1,18446744073709551615]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK(reader.ValueType() == typeid(std::int64_t));
@@ -74,7 +76,7 @@ TEST_CASE("ValueType tells int64 and uint64 apart", "[json_text_reader][numbers]
 }
 
 TEST_CASE("numbers end at whitespace, commas and closing brackets", "[json_text_reader][numbers]") {
-    JsonTextReader reader("{\"a\":[1,22 ,333\n],\"b\":-4}");
+    strict_text_reader reader("{\"a\":[1,22 ,333\n],\"b\":-4}");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
@@ -130,7 +132,7 @@ TEST_CASE("integers outside 64 bits are read as BigInteger", "[json_text_reader]
     CHECK(std::get<BigInteger>(read_single("-9223372036854775809", JsonToken::Integer)).ToString() ==
           "-9223372036854775809");
 
-    JsonTextReader reader("[123456789012345678901234567890]");
+    strict_text_reader reader("[123456789012345678901234567890]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK(reader.ValueType() == typeid(BigInteger));
@@ -150,7 +152,7 @@ TEST_CASE("an integer longer than 380 characters is too large to parse", "[json_
 }
 
 TEST_CASE("after a bad number the reader can go on", "[json_text_reader][numbers]") {
-    JsonTextReader reader("[1-2, 3]");
+    strict_text_reader reader("[1-2, 3]");
     REQUIRE(reader.Read());
     CHECK_THROWS_AS(reader.Read(), JsonReaderException);
     CHECK(reader.TokenType() == JsonToken::Undefined);
@@ -176,7 +178,7 @@ TEST_CASE("numbers with a fraction or exponent are read as double", "[json_text_
 }
 
 TEST_CASE("ValueType of a float is double", "[json_text_reader][numbers]") {
-    JsonTextReader reader("[1.5]");
+    strict_text_reader reader("[1.5]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK(reader.TokenType() == JsonToken::Float);

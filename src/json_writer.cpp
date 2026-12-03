@@ -179,6 +179,7 @@ void JsonWriter::WriteToken(JsonToken token, const TokenValue& value) {
 
 void JsonWriter::WriteToken(JsonReader& reader, bool writeChildren) {
     const int initial = initial_depth(reader);
+    const int open = Top();
     do {
         WriteToken(reader.TokenType(), reader.Value());
         // Stop at the end of the token being copied.
@@ -186,7 +187,8 @@ void JsonWriter::WriteToken(JsonReader& reader, bool writeChildren) {
              reader.Read());
 
     const int final = final_depth(reader);
-    if (initial < final || (writeChildren && initial == final && is_start_token(reader.TokenType()))) {
+    if ((writeChildren && Top() > open) || initial < final ||
+        (writeChildren && initial == final && is_start_token(reader.TokenType()))) {
         throw create_exception("Unexpected end when reading token.");
     }
 }

@@ -280,6 +280,7 @@ std::unique_ptr<JToken> JToken::Load(JsonReader& reader, const JsonLoadSettings&
 
 std::unique_ptr<JToken> JToken::Parse(std::string_view json, const JsonLoadSettings& settings) {
     JsonTextReader reader(json);
+    reader.StrictMode(settings.StrictMode);
     auto token = Load(reader, settings);
     finish(reader);
     return token;
@@ -302,6 +303,7 @@ JObject JObject::Load(JsonReader& reader, const JsonLoadSettings& settings) {
 
 JObject JObject::Parse(std::string_view json, const JsonLoadSettings& settings) {
     JsonTextReader reader(json);
+    reader.StrictMode(settings.StrictMode);
     JObject object = Load(reader, settings);
     finish(reader);
     return object;
@@ -324,6 +326,7 @@ JArray JArray::Load(JsonReader& reader, const JsonLoadSettings& settings) {
 
 JArray JArray::Parse(std::string_view json, const JsonLoadSettings& settings) {
     JsonTextReader reader(json);
+    reader.StrictMode(settings.StrictMode);
     JArray array = Load(reader, settings);
     finish(reader);
     return array;

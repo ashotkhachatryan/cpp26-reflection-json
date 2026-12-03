@@ -1,5 +1,7 @@
 // M1.7: JsonReader::Skip().
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,7 +12,7 @@
 using namespace reflect_json;
 
 TEST_CASE("Skip on a start token moves to its end token", "[json_reader][skip]") {
-    JsonTextReader reader(R"([{"a":[1,{"b":2}],"c":3},4])");
+    strict_text_reader reader(R"([{"a":[1,{"b":2}],"c":3},4])");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     REQUIRE(reader.TokenType() == JsonToken::StartObject);
@@ -23,7 +25,7 @@ TEST_CASE("Skip on a start token moves to its end token", "[json_reader][skip]")
 }
 
 TEST_CASE("Skip on a property name skips its value", "[json_reader][skip]") {
-    JsonTextReader reader(R"({"a":{"x":[1,2]},"b":true,"c":"next"})");
+    strict_text_reader reader(R"({"a":{"x":[1,2]},"b":true,"c":"next"})");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     REQUIRE(reader.TokenType() == JsonToken::PropertyName);
@@ -43,7 +45,7 @@ TEST_CASE("Skip on a property name skips its value", "[json_reader][skip]") {
 }
 
 TEST_CASE("Skip on a primitive or end token does nothing", "[json_reader][skip]") {
-    JsonTextReader reader("[1,[]]");
+    strict_text_reader reader("[1,[]]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     reader.Skip();
@@ -58,7 +60,7 @@ TEST_CASE("Skip on a primitive or end token does nothing", "[json_reader][skip]"
 }
 
 TEST_CASE("Skip before the first Read does nothing", "[json_reader][skip]") {
-    JsonTextReader reader("[1]");
+    strict_text_reader reader("[1]");
     reader.Skip();
     CHECK(reader.TokenType() == JsonToken::None);
     REQUIRE(reader.Read());
@@ -66,7 +68,7 @@ TEST_CASE("Skip before the first Read does nothing", "[json_reader][skip]") {
 }
 
 TEST_CASE("Skip on the root container reads to the end", "[json_reader][skip]") {
-    JsonTextReader reader(R"({"a":[[[]]]})");
+    strict_text_reader reader(R"({"a":[[[]]]})");
     REQUIRE(reader.Read());
     reader.Skip();
     CHECK(reader.TokenType() == JsonToken::EndObject);
@@ -75,7 +77,7 @@ TEST_CASE("Skip on the root container reads to the end", "[json_reader][skip]") 
 }
 
 TEST_CASE("Skip on an empty container stops at its end", "[json_reader][skip]") {
-    JsonTextReader reader("[[],{}]");
+    strict_text_reader reader("[[],{}]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     reader.Skip();
@@ -88,12 +90,12 @@ TEST_CASE("Skip on an empty container stops at its end", "[json_reader][skip]") 
 }
 
 TEST_CASE("errors inside a skipped value are still thrown", "[json_reader][skip]") {
-    JsonTextReader truncated(R"({"a":[1,2)");
+    strict_text_reader truncated(R"({"a":[1,2)");
     REQUIRE(truncated.Read());
     REQUIRE(truncated.Read());
     CHECK_THROWS_AS(truncated.Skip(), JsonReaderException);
 
-    JsonTextReader invalid(R"({"a":[1,x]})");
+    strict_text_reader invalid(R"({"a":[1,x]})");
     REQUIRE(invalid.Read());
     REQUIRE(invalid.Read());
     CHECK_THROWS_AS(invalid.Skip(), JsonReaderException);

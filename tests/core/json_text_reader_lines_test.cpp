@@ -4,6 +4,8 @@
 // number of characters on that line up to and including its last one. A
 // property name ends at its colon.
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -25,7 +27,7 @@ struct token_at {
 };
 
 std::vector<token_at> read_all(std::string_view json) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     std::vector<token_at> tokens;
     while (reader.Read()) {
         tokens.push_back({reader.TokenType(), reader.LineNumber(), reader.LinePosition()});
@@ -34,7 +36,7 @@ std::vector<token_at> read_all(std::string_view json) {
 }
 
 std::string error_of(std::string_view json) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     try {
         while (reader.Read()) {
         }
@@ -158,7 +160,7 @@ TEST_CASE("errors on later lines report that line", "[json_text_reader][lines]")
 }
 
 TEST_CASE("the line of each token in a multi-line document", "[json_text_reader][lines]") {
-    JsonTextReader reader("[\n\"Small\",\n\"Medium\",\n\"Large\"\n]");
+    strict_text_reader reader("[\n\"Small\",\n\"Medium\",\n\"Large\"\n]");
     for (int line = 1; line <= 5; ++line) {
         REQUIRE(reader.Read());
         CHECK(reader.LineNumber() == line);
@@ -168,7 +170,7 @@ TEST_CASE("the line of each token in a multi-line document", "[json_text_reader]
 
 TEST_CASE("a value after trailing whitespace keeps its own line", "[json_text_reader][lines]") {
     // Whitespace and line breaks after the last token don't move its position.
-    JsonTextReader reader("[1  \r\n\r\n]");
+    strict_text_reader reader("[1  \r\n\r\n]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK(reader.LineNumber() == 1);

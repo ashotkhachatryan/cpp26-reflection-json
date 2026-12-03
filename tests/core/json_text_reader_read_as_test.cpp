@@ -1,5 +1,7 @@
-// M1.8: typed reads on JsonTextReader (ReadAsString, ReadAsBoolean, ...).
+// M1.8: typed reads on strict_text_reader (ReadAsString, ReadAsBoolean, ...).
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,8 +22,8 @@ using namespace reflect_json;
 namespace {
 
 // Starts a reader and reads the opening '[' of an array.
-JsonTextReader in_array(std::string_view json) {
-    JsonTextReader reader(json);
+strict_text_reader in_array(std::string_view json) {
+    strict_text_reader reader(json);
     REQUIRE(reader.Read());
     REQUIRE(reader.TokenType() == JsonToken::StartArray);
     return reader;
@@ -30,7 +32,7 @@ JsonTextReader in_array(std::string_view json) {
 } // namespace
 
 TEST_CASE("ReadAsString reads strings", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array(R"(["three", "four", ""])");
+    strict_text_reader reader = in_array(R"(["three", "four", ""])");
     CHECK(reader.ReadAsString() == "three");
     CHECK(reader.TokenType() == JsonToken::String);
     CHECK(std::get<std::string>(reader.Value()) == "three");
@@ -40,7 +42,7 @@ TEST_CASE("ReadAsString reads strings", "[json_text_reader][read_as]") {
 }
 
 TEST_CASE("ReadAsString keeps a number's text", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array(
+    strict_text_reader reader = in_array(
         "[9223372036854775807, 1.7976931348623157E+308, 792281625142643375935439503.35, "
         "-0, 1.0, 1e5, 123456789012345678901234567890]");
     for (std::string_view expected : {"9223372036854775807", "1.7976931348623157E+308",
@@ -55,14 +57,14 @@ TEST_CASE("ReadAsString keeps a number's text", "[json_text_reader][read_as]") {
 }
 
 TEST_CASE("ReadAsString turns true and false into text", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array("[true,false]");
+    strict_text_reader reader = in_array("[true,false]");
     CHECK(reader.ReadAsString() == "true");
     CHECK(reader.TokenType() == JsonToken::String);
     CHECK(reader.ReadAsString() == "false");
 }
 
 TEST_CASE("ReadAsString gives no value for null and the end of a container", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array("[null]");
+    strict_text_reader reader = in_array("[null]");
     CHECK(reader.ReadAsString() == std::nullopt);
     CHECK(reader.TokenType() == JsonToken::Null);
     CHECK(reader.ReadAsString() == std::nullopt);
@@ -70,11 +72,11 @@ TEST_CASE("ReadAsString gives no value for null and the end of a container", "[j
     CHECK(reader.ReadAsString() == std::nullopt);
     CHECK(reader.TokenType() == JsonToken::None);
 
-    JsonTextReader empty = in_array("[]");
+    strict_text_reader empty = in_array("[]");
     CHECK(empty.ReadAsString() == std::nullopt);
     CHECK(empty.TokenType() == JsonToken::EndArray);
 
-    JsonTextReader object(R"({"a":"x"})");
+    strict_text_reader object(R"({"a":"x"})");
     REQUIRE(object.Read());
     REQUIRE(object.Read());
     CHECK(object.ReadAsString() == "x");
@@ -84,27 +86,27 @@ TEST_CASE("ReadAsString gives no value for null and the end of a container", "[j
 }
 
 TEST_CASE("ReadAsString at the root", "[json_text_reader][read_as]") {
-    JsonTextReader text(R"("hi")");
+    strict_text_reader text(R"("hi")");
     CHECK(text.ReadAsString() == "hi");
     CHECK(text.ReadAsString() == std::nullopt);
     CHECK(text.TokenType() == JsonToken::None);
 
-    JsonTextReader number("12");
+    strict_text_reader number("12");
     CHECK(number.ReadAsString() == "12");
 }
 
 TEST_CASE("ReadAsString rejects containers", "[json_text_reader][read_as]") {
-    JsonTextReader object = in_array("[{}]");
+    strict_text_reader object = in_array("[{}]");
     CHECK_THROWS_WITH(object.ReadAsString(),
                       "Unexpected character encountered while parsing value: {. Path '', line 1, position 2.");
-    JsonTextReader array = in_array("[[]]");
+    strict_text_reader array = in_array("[[]]");
     CHECK_THROWS_WITH(array.ReadAsString(),
                       "Unexpected character encountered while parsing value: [. Path '', line 1, position 2.");
 }
 
 TEST_CASE("ReadAsString on a property name is an error", "[json_text_reader][read_as]") {
     // Typed reads expect a value; inside an object the next token is a name.
-    JsonTextReader reader(R"({"a":1})");
+    strict_text_reader reader(R"({"a":1})");
     REQUIRE(reader.Read());
     CHECK_THROWS_WITH(reader.ReadAsString(),
                       "Error reading string. Unexpected token: PropertyName. Path 'a', line 1, position 5.");
@@ -112,7 +114,7 @@ TEST_CASE("ReadAsString on a property name is an error", "[json_text_reader][rea
 
 TEST_CASE("ReadAsString errors", "[json_text_reader][read_as]") {
     auto error = [](std::string_view json) -> std::string {
-        JsonTextReader reader(json);
+        strict_text_reader reader(json);
         try {
             (void)reader.ReadAsString();
         } catch (const JsonReaderException& e) {
@@ -130,7 +132,7 @@ TEST_CASE("ReadAsString errors", "[json_text_reader][read_as]") {
 }
 
 TEST_CASE("ReadAsString recovers after a bad literal", "[json_text_reader][read_as]") {
-    JsonTextReader reader(R"({"Test1":false1})");
+    strict_text_reader reader(R"({"Test1":false1})");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK_THROWS_WITH(reader.ReadAsString(),
@@ -141,7 +143,7 @@ TEST_CASE("ReadAsString recovers after a bad literal", "[json_text_reader][read_
 }
 
 TEST_CASE("Read recovers after a bad literal", "[json_text_reader][read_as]") {
-    JsonTextReader reader(R"({"Test1":false1})");
+    strict_text_reader reader(R"({"Test1":false1})");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK_THROWS_WITH(reader.Read(), "Error parsing boolean value. Path 'Test1', line 1, position 14.");
@@ -156,7 +158,7 @@ TEST_CASE("ReadAsBoolean converts numbers, strings and booleans", "[json_text_re
     const std::string json =
         "[\n  1,\n  0,\n  1.1,\n  0.0,\n  0.000000000001,\n  9999999999,\n  -9999999999,\n  " + big +
         ",\n  -" + big + ",\n  \"true\",\n  \"TRUE\",\n  \"false\",\n  \"FALSE\",\n  \"\",\n  null,\n  true,\n  false\n]";
-    JsonTextReader reader = in_array(json);
+    strict_text_reader reader = in_array(json);
     CHECK(reader.Path() == "");
     int index = 0;
     for (std::optional<bool> expected :
@@ -180,19 +182,19 @@ TEST_CASE("ReadAsBoolean converts numbers, strings and booleans", "[json_text_re
 
 TEST_CASE("ReadAsBoolean on an empty document throws in strict mode", "[json_text_reader][read_as]") {
     // As with Read(), an empty document is an unexpected end.
-    JsonTextReader reader("");
+    strict_text_reader reader("");
     CHECK_THROWS_WITH(reader.ReadAsBoolean(), "Unexpected end when reading JSON. Path '', line 0, position 0.");
 }
 
 TEST_CASE("ReadAsBoolean accepts padded strings in any case", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array(R"([" True ", "\tfAlSe\n"])");
+    strict_text_reader reader = in_array(R"([" True ", "\tfAlSe\n"])");
     CHECK(reader.ReadAsBoolean() == true);
     CHECK(reader.ReadAsBoolean() == false);
 }
 
 TEST_CASE("ReadAsBoolean errors", "[json_text_reader][read_as]") {
     auto error = [](std::string_view json) -> std::string {
-        JsonTextReader reader(json);
+        strict_text_reader reader(json);
         try {
             (void)reader.ReadAsBoolean();
         } catch (const JsonReaderException& e) {
@@ -206,12 +208,12 @@ TEST_CASE("ReadAsBoolean errors", "[json_text_reader][read_as]") {
     CHECK(error("{}") == "Unexpected character encountered while parsing value: {. Path '', line 1, position 1.");
     CHECK(error(R"("yes")") == "Could not convert string to boolean: yes. Path '', line 1, position 5.");
 
-    JsonTextReader not_bool(R"(["yes"])");
+    strict_text_reader not_bool(R"(["yes"])");
     REQUIRE(not_bool.Read());
     CHECK_THROWS_AS(not_bool.ReadAsBoolean(), JsonReaderException);
     CHECK(not_bool.TokenType() == JsonToken::String);
 
-    JsonTextReader missing_comma("[true false true]");
+    strict_text_reader missing_comma("[true false true]");
     REQUIRE(missing_comma.Read());
     CHECK(missing_comma.ReadAsBoolean() == true);
     CHECK_THROWS_WITH(missing_comma.ReadAsBoolean(),
@@ -222,7 +224,7 @@ namespace {
 
 template <typename F>
 std::string error_of(std::string_view json, F read) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     try {
         (void)read(reader);
     } catch (const JsonReaderException& e) {
@@ -231,15 +233,15 @@ std::string error_of(std::string_view json, F read) {
     return "(no error)";
 }
 
-const auto read_int32 = [](JsonTextReader& reader) { return reader.ReadAsInt32(); };
-const auto read_int64 = [](JsonTextReader& reader) { return reader.ReadAsInt64(); };
+const auto read_int32 = [](strict_text_reader& reader) { return reader.ReadAsInt32(); };
+const auto read_int64 = [](strict_text_reader& reader) { return reader.ReadAsInt64(); };
 
 } // namespace
 
 TEST_CASE("ReadAsInt32 reads integers in range", "[json_text_reader][read_as]") {
     for (auto [json, expected] : {std::pair{"1", 1}, std::pair{"-1", -1}, std::pair{"0", 0}, std::pair{"-0", 0},
                                   std::pair{"2147483647", 2147483647}, std::pair{"-2147483648", -2147483647 - 1}}) {
-        JsonTextReader reader(json);
+        strict_text_reader reader(json);
         CHECK(reader.ReadAsInt32() == expected);
         CHECK(reader.TokenType() == JsonToken::Integer);
         CHECK(std::get<std::int64_t>(reader.Value()) == expected);
@@ -267,7 +269,7 @@ TEST_CASE("ReadAsInt32 errors on numbers", "[json_text_reader][read_as]") {
 
 TEST_CASE("ReadAsInt32 errors leave the reader able to go on", "[json_text_reader][read_as]") {
     const std::string json = "[\n  333333333333333333333333333333333333333,\n  3.3,\n  ,\n  0f\n]";
-    JsonTextReader reader = in_array(json);
+    strict_text_reader reader = in_array(json);
     CHECK_THROWS_WITH(reader.ReadAsInt32(), "JSON integer 333333333333333333333333333333333333333 is too large or "
                                             "small for an Int32. Path '[0]', line 2, position 41.");
     CHECK(reader.TokenType() == JsonToken::Undefined);
@@ -280,12 +282,12 @@ TEST_CASE("ReadAsInt32 errors leave the reader able to go on", "[json_text_reade
 }
 
 TEST_CASE("ReadAsInt32 recovers from an empty slot", "[json_text_reader][read_as]") {
-    JsonTextReader leading = in_array("[,1]");
+    strict_text_reader leading = in_array("[,1]");
     CHECK_THROWS_WITH(leading.ReadAsInt32(),
                       "Unexpected character encountered while parsing value: ,. Path '[0]', line 1, position 2.");
     CHECK(leading.ReadAsInt32() == 1);
 
-    JsonTextReader middle = in_array("[1,,1]");
+    strict_text_reader middle = in_array("[1,,1]");
     CHECK(middle.ReadAsInt32() == 1);
     CHECK_THROWS_WITH(middle.ReadAsInt32(),
                       "Unexpected character encountered while parsing value: ,. Path '[1]', line 1, position 4.");
@@ -295,7 +297,7 @@ TEST_CASE("ReadAsInt32 recovers from an empty slot", "[json_text_reader][read_as
 }
 
 TEST_CASE("ReadAsInt32 parses strings", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array(R"(["12", " -7 ", "+3", "", null])");
+    strict_text_reader reader = in_array(R"(["12", " -7 ", "+3", "", null])");
     CHECK(reader.ReadAsInt32() == 12);
     CHECK(reader.TokenType() == JsonToken::Integer);
     CHECK(reader.ReadAsInt32() == -7);
@@ -314,14 +316,14 @@ TEST_CASE("ReadAsInt32 parses strings", "[json_text_reader][read_as]") {
 }
 
 TEST_CASE("ReadAsInt32 in an object", "[json_text_reader][read_as]") {
-    JsonTextReader reader(R"({"Name": 1.1})");
+    strict_text_reader reader(R"({"Name": 1.1})");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK_THROWS_WITH(reader.ReadAsInt32(), "Input string '1.1' is not a valid integer. Path 'Name', line 1, position 12.");
 }
 
 TEST_CASE("ReadAsInt64 reads the full 64-bit range", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array(R"([9223372036854775807, -9223372036854775808, "-9223372036854775808", 5])");
+    strict_text_reader reader = in_array(R"([9223372036854775807, -9223372036854775808, "-9223372036854775808", 5])");
     CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::max());
     CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::min());
     CHECK(reader.ReadAsInt64() == std::numeric_limits<std::int64_t>::min());
@@ -336,13 +338,13 @@ TEST_CASE("ReadAsInt64 reads the full 64-bit range", "[json_text_reader][read_as
 
 namespace {
 
-const auto read_double = [](JsonTextReader& reader) { return reader.ReadAsDouble(); };
+const auto read_double = [](strict_text_reader& reader) { return reader.ReadAsDouble(); };
 
 } // namespace
 
 TEST_CASE("ReadAsDouble reads any number as a double", "[json_text_reader][read_as]") {
     const std::string json = "[12.34, 7, -0.5e2, 18446744073709551616, 1e400, " + std::string(300, '9') + "]";
-    JsonTextReader reader = in_array(json);
+    strict_text_reader reader = in_array(json);
     CHECK(reader.ReadAsDouble() == 12.34);
     CHECK(reader.TokenType() == JsonToken::Float);
     CHECK(reader.ValueType() == typeid(double));
@@ -357,7 +359,7 @@ TEST_CASE("ReadAsDouble reads any number as a double", "[json_text_reader][read_
 }
 
 TEST_CASE("ReadAsDouble parses strings", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array(
+    strict_text_reader reader = in_array(
         R"(["12.34", "1,112.34", " -3 ", "+.5", "5.", "1e3", "NaN", "Infinity", "-infinity", "1e999", "", null])");
     CHECK(reader.ReadAsDouble() == 12.34);
     CHECK(reader.TokenType() == JsonToken::Float);
@@ -386,14 +388,14 @@ TEST_CASE("ReadAsDouble errors", "[json_text_reader][read_as]") {
     for (std::string_view text : {R"("Trump")", R"("1.2.3")", R"("0x10")", R"("inf")", R"("nanx")", R"(",1")",
                                   R"("1e")", R"(" ")"}) {
         INFO(text);
-        CHECK_THROWS_WITH(JsonTextReader(text).ReadAsDouble(),
+        CHECK_THROWS_WITH(strict_text_reader(text).ReadAsDouble(),
                           Catch::Matchers::StartsWith("Could not convert string to double: "));
     }
 
 }
 
 TEST_CASE("ReadAsDouble goes on after a bad string", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array(R"(["Trump",1])");
+    strict_text_reader reader = in_array(R"(["Trump",1])");
     CHECK_THROWS_WITH(reader.ReadAsDouble(), "Could not convert string to double: Trump. Path '[0]', line 1, position 8.");
     CHECK(reader.TokenType() == JsonToken::String);
     CHECK(reader.ReadAsDouble() == 1.0);
@@ -403,24 +405,24 @@ namespace {
 
 std::vector<std::uint8_t> bytes_of(std::string_view text) { return {text.begin(), text.end()}; }
 
-const auto read_bytes = [](JsonTextReader& reader) { return reader.ReadAsBytes(); };
+const auto read_bytes = [](strict_text_reader& reader) { return reader.ReadAsBytes(); };
 
 } // namespace
 
 TEST_CASE("ReadAsBytes decodes base64 strings", "[json_text_reader][read_as]") {
-    JsonTextReader reader(R"("SGVsbG8gd29ybGQu")");
+    strict_text_reader reader(R"("SGVsbG8gd29ybGQu")");
     CHECK(reader.ReadAsBytes() == bytes_of("Hello world."));
     CHECK(reader.TokenType() == JsonToken::Bytes);
     CHECK(std::get<std::vector<std::uint8_t>>(reader.Value()) == bytes_of("Hello world."));
 
-    JsonTextReader padded = in_array(R"(["SGVsbG8gd29ybGQ=", "SGVsbA==", "SGVs bG8=", ""])");
+    strict_text_reader padded = in_array(R"(["SGVsbG8gd29ybGQ=", "SGVsbA==", "SGVs bG8=", ""])");
     CHECK(padded.ReadAsBytes() == bytes_of("Hello world"));
     CHECK(padded.ReadAsBytes() == bytes_of("Hell"));
     CHECK(padded.ReadAsBytes() == bytes_of("Hello")); // whitespace is ignored
     CHECK(padded.ReadAsBytes() == std::vector<std::uint8_t>{});
     CHECK(padded.TokenType() == JsonToken::Bytes);
 
-    JsonTextReader zeros(R"("AAAAAAAAAAAAAAAAAAAAAAAAAAABAAAA")");
+    strict_text_reader zeros(R"("AAAAAAAAAAAAAAAAAAAAAAAAAAABAAAA")");
     std::vector<std::uint8_t> expected(24, 0);
     expected[20] = 1;
     CHECK(zeros.ReadAsBytes() == expected);
@@ -428,34 +430,34 @@ TEST_CASE("ReadAsBytes decodes base64 strings", "[json_text_reader][read_as]") {
 
 TEST_CASE("ReadAsBytes turns a GUID string into its 16 bytes", "[json_text_reader][read_as]") {
     // The first three groups are little-endian.
-    JsonTextReader reader(R"("00112233-4455-6677-8899-AABBccddeeff")");
+    strict_text_reader reader(R"("00112233-4455-6677-8899-AABBccddeeff")");
     CHECK(reader.ReadAsBytes() == std::vector<std::uint8_t>{0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88,
                                                             0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF});
 }
 
 TEST_CASE("ReadAsBytes reads an array of integers", "[json_text_reader][read_as]") {
-    JsonTextReader reader("[1,2,255,0]");
+    strict_text_reader reader("[1,2,255,0]");
     CHECK(reader.ReadAsBytes() == std::vector<std::uint8_t>{1, 2, 255, 0});
     CHECK(reader.TokenType() == JsonToken::Bytes);
     CHECK_FALSE(reader.Read());
 
-    JsonTextReader empty("[]");
+    strict_text_reader empty("[]");
     CHECK(empty.ReadAsBytes() == std::vector<std::uint8_t>{});
 }
 
 TEST_CASE("ReadAsBytes unwraps a typed wrapper object", "[json_text_reader][read_as]") {
-    JsonTextReader reader(R"({"$type":"System.Byte[], mscorlib","$value":"SGVsbG8="})");
+    strict_text_reader reader(R"({"$type":"System.Byte[], mscorlib","$value":"SGVsbG8="})");
     CHECK(reader.ReadAsBytes() == bytes_of("Hello"));
     CHECK(reader.TokenType() == JsonToken::Bytes);
     CHECK_FALSE(reader.Read());
 
-    JsonTextReader null_value(R"({"$type":"System.Byte[]","$value":null})");
+    strict_text_reader null_value(R"({"$type":"System.Byte[]","$value":null})");
     CHECK(null_value.ReadAsBytes() == std::nullopt);
     CHECK(null_value.TokenType() == JsonToken::Bytes);
 }
 
 TEST_CASE("ReadAsBytes after other values", "[json_text_reader][read_as]") {
-    JsonTextReader array(R"([1,"SGVsbG8gd29ybGQh"])");
+    strict_text_reader array(R"([1,"SGVsbG8gd29ybGQh"])");
     REQUIRE(array.Read());
     REQUIRE(array.Read());
     CHECK(array.ReadAsBytes() == bytes_of("Hello world!"));
@@ -463,7 +465,7 @@ TEST_CASE("ReadAsBytes after other values", "[json_text_reader][read_as]") {
     CHECK(array.TokenType() == JsonToken::EndArray);
     CHECK_FALSE(array.Read());
 
-    JsonTextReader object(R"({"num":1,"data":"SGVsbG8gd29ybGQh"})");
+    strict_text_reader object(R"({"num":1,"data":"SGVsbG8gd29ybGQh"})");
     REQUIRE(object.Read());
     REQUIRE(object.Read());
     REQUIRE(object.Read());
@@ -474,7 +476,7 @@ TEST_CASE("ReadAsBytes after other values", "[json_text_reader][read_as]") {
 }
 
 TEST_CASE("ReadAsBytes gives no value for null and the end of an array", "[json_text_reader][read_as]") {
-    JsonTextReader reader = in_array("[null]");
+    strict_text_reader reader = in_array("[null]");
     CHECK(reader.ReadAsBytes() == std::nullopt);
     CHECK(reader.TokenType() == JsonToken::Null);
     CHECK(reader.ReadAsBytes() == std::nullopt);
@@ -502,26 +504,26 @@ TEST_CASE("ReadAsBytes errors", "[json_text_reader][read_as]") {
           "Unterminated string. Expected delimiter: \". Path '', line 1, position 17.");
     for (std::string_view text : {R"("123")", R"("SGVsbG8=x")", R"("SG=s")", R"("S===")", R"("SGV!")"}) {
         INFO(text);
-        CHECK_THROWS_WITH(JsonTextReader(text).ReadAsBytes(),
+        CHECK_THROWS_WITH(strict_text_reader(text).ReadAsBytes(),
                           Catch::Matchers::StartsWith("The input is not a valid Base-64 string"));
     }
 }
 
 TEST_CASE("ReadAsBytes goes on after errors", "[json_text_reader][read_as]") {
-    JsonTextReader bad_string("{\n    \"ChildId\": \"123\"\n}");
+    strict_text_reader bad_string("{\n    \"ChildId\": \"123\"\n}");
     REQUIRE(bad_string.Read());
     REQUIRE(bad_string.Read());
     CHECK_THROWS_AS(bad_string.ReadAsBytes(), JsonReaderException);
     CHECK(bad_string.Read());
     CHECK(bad_string.TokenType() == JsonToken::EndObject);
 
-    JsonTextReader leading = in_array(R"([,""])");
+    strict_text_reader leading = in_array(R"([,""])");
     CHECK_THROWS_WITH(leading.ReadAsBytes(),
                       "Unexpected character encountered while parsing value: ,. Path '[0]', line 1, position 2.");
     CHECK(leading.ReadAsBytes() == std::vector<std::uint8_t>{});
     CHECK(leading.Read());
 
-    JsonTextReader middle = in_array(R"(["",,""])");
+    strict_text_reader middle = in_array(R"(["",,""])");
     CHECK(middle.ReadAsBytes() == std::vector<std::uint8_t>{});
     CHECK_THROWS_WITH(middle.ReadAsBytes(),
                       "Unexpected character encountered while parsing value: ,. Path '[1]', line 1, position 5.");
@@ -529,7 +531,7 @@ TEST_CASE("ReadAsBytes goes on after errors", "[json_text_reader][read_as]") {
     CHECK(middle.Read());
 
     const std::string json = R"(["SGVsbG8gd29ybGQ=" "SGVsbG8gd29ybGQ="])";
-    JsonTextReader missing_comma = in_array(json);
+    strict_text_reader missing_comma = in_array(json);
     CHECK(missing_comma.ReadAsBytes() == bytes_of("Hello world"));
     CHECK_THROWS_WITH(missing_comma.ReadAsBytes(),
                       "After parsing a value an unexpected character was encountered: \". Path '[0]', line 1, position 20.");

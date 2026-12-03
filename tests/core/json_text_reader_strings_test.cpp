@@ -3,6 +3,8 @@
 // Surrogate cases cover pairs, lone halves and repeated high surrogates.
 // U+FFFD is written as its UTF-8 bytes.
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -19,14 +21,14 @@ constexpr std::string_view replacement = "\xEF\xBF\xBD"; // U+FFFD
 // Reads `"<content>"` and returns the string value.
 std::string read_string(std::string_view content) {
     const std::string json = "\"" + std::string(content) + "\"";
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     REQUIRE(reader.Read());
     REQUIRE(reader.TokenType() == JsonToken::String);
     return std::get<std::string>(reader.Value());
 }
 
 std::string error_of(std::string_view json) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     try {
         while (reader.Read()) {
         }
@@ -99,7 +101,7 @@ TEST_CASE("invalid surrogates are replaced with U+FFFD",
 }
 
 TEST_CASE("escapes in property names", "[json_text_reader][strings]") {
-    JsonTextReader reader(R"({"a\"b\u00e9":true})");
+    strict_text_reader reader(R"({"a\"b\u00e9":true})");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK(std::get<std::string>(reader.Value()) == "a\"b\xC3\xA9");

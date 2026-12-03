@@ -1,5 +1,7 @@
 // M2.5: JSONTestSuite's valid documents go through reader -> writer -> reader
 // and give the same tokens.
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 #include <reflect_json/core/json_text_writer.hpp>
 
@@ -36,7 +38,7 @@ struct token {
 };
 
 std::vector<token> tokens_of(std::string_view json) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     std::vector<token> tokens;
     while (reader.Read()) {
         tokens.push_back({reader.TokenType(), reader.Value(), reader.Path()});
@@ -45,7 +47,7 @@ std::vector<token> tokens_of(std::string_view json) {
 }
 
 std::string rewrite(std::string_view json, Formatting formatting) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     std::string out;
     JsonTextWriter writer(out);
     writer.Formatting(formatting);

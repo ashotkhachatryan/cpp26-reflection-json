@@ -406,6 +406,9 @@ private:
         if (settings.CheckAdditionalContent) {
             check_additional_content_ = settings.CheckAdditionalContent;
         }
+        if (settings.StrictMode) {
+            strict_mode_ = *settings.StrictMode;
+        }
         if (settings.NullValueHandling) {
             null_value_handling_ = *settings.NullValueHandling;
         }
@@ -481,6 +484,7 @@ private:
     std::optional<reflect_json::Formatting> formatting_;
     detail::setting<std::optional<int>> max_depth_;
     std::optional<bool> check_additional_content_;
+    bool strict_mode_ = false;
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;

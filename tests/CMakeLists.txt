@@ -37,6 +37,7 @@ add_executable(reflect_json_tests
   serialization/annotations_test.cpp
   serialization/constructor_test.cpp
   serialization/dom_test.cpp
+  serialization/strict_mode_test.cpp
   serialization/contract_test.cpp
   serialization/converter_test.cpp
   serialization/default_value_handling_test.cpp

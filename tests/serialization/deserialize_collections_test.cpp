@@ -91,7 +91,7 @@ TEST_CASE("a sequence needs a JSON array", "[deserialize][collections]") {
                       StartsWith(R"(Cannot deserialize the current JSON object (e.g. {"name":"value"}) into type ')"));
     CHECK_THROWS_WITH((JsonConvert::DeserializeObject<std::vector<int>>("5")), StartsWith("Error converting value 5 to type '"));
     CHECK_THROWS_AS((JsonConvert::DeserializeObject<std::vector<int>>("null")), JsonSerializationException);
-    CHECK_THROWS_AS((JsonConvert::DeserializeObject<std::vector<int>>("[1,")), JsonReaderException);
+    CHECK_THROWS_AS((JsonConvert::DeserializeObject<std::vector<int>>("[1,")), JsonSerializationException);
 }
 
 TEST_CASE("maps", "[deserialize][collections]") {

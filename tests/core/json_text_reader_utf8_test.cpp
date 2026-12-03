@@ -1,6 +1,8 @@
 // M1.3: raw bytes in strings and property names must be valid UTF-8
 // (the well-formed sequences of Unicode Table 3-7).
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -13,7 +15,7 @@ using namespace reflect_json;
 namespace {
 
 std::string error_of(std::string_view json) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     try {
         while (reader.Read()) {
         }

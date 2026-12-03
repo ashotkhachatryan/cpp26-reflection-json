@@ -1,5 +1,7 @@
 // M1.2: JsonTextReader, structure and literals (strict mode).
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -21,7 +23,7 @@ struct Token {
     bool operator==(const Token&) const = default;
 };
 
-std::vector<Token> read_all(JsonTextReader& reader) {
+std::vector<Token> read_all(strict_text_reader& reader) {
     std::vector<Token> tokens;
     while (reader.Read()) {
         tokens.push_back({reader.TokenType(), reader.Value(), reader.Path()});
@@ -30,13 +32,13 @@ std::vector<Token> read_all(JsonTextReader& reader) {
 }
 
 std::vector<Token> read_all(std::string_view json) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     return read_all(reader);
 }
 
 // The message of the JsonReaderException that reading all of `json` throws.
 std::string error_of(std::string_view json, bool multiple_content = false) {
-    JsonTextReader reader(json);
+    strict_text_reader reader(json);
     reader.SupportMultipleContent(multiple_content);
     try {
         while (reader.Read()) {
@@ -97,7 +99,7 @@ TEST_CASE("non-ASCII text in strings is kept as UTF-8", "[json_text_reader]") {
 }
 
 TEST_CASE("after the end Read keeps returning false with no token", "[json_text_reader]") {
-    JsonTextReader reader("[]");
+    strict_text_reader reader("[]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK_FALSE(reader.Read());
@@ -106,7 +108,7 @@ TEST_CASE("after the end Read keeps returning false with no token", "[json_text_
 }
 
 TEST_CASE("QuoteChar is the quote of the last string or name", "[json_text_reader]") {
-    JsonTextReader reader(R"({"a":"b"})");
+    strict_text_reader reader(R"({"a":"b"})");
     CHECK(reader.QuoteChar() == '\0');
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
@@ -116,7 +118,7 @@ TEST_CASE("QuoteChar is the quote of the last string or name", "[json_text_reade
 }
 
 TEST_CASE("line number and position after each token", "[json_text_reader]") {
-    JsonTextReader reader("{\n  \"a\": true\n}");
+    strict_text_reader reader("{\n  \"a\": true\n}");
     CHECK(reader.HasLineInfo());
     // Before reading, the line is 0.
     CHECK(reader.LineNumber() == 0);
@@ -138,7 +140,7 @@ TEST_CASE("line number and position after each token", "[json_text_reader]") {
 
 TEST_CASE("line breaks are counted wherever whitespace is allowed", "[json_text_reader]") {
     // Inside an empty object, before a colon and after a value.
-    JsonTextReader reader("{\n\"a\"\r\n:\r[true\r\n,null\n]\r}");
+    strict_text_reader reader("{\n\"a\"\r\n:\r[true\r\n,null\n]\r}");
     CHECK(read_all(reader) ==
           std::vector<Token>{{T::StartObject}, {T::PropertyName, "a", "a"}, {T::StartArray, {}, "a"},
                              {T::Boolean, true, "a[0]"}, {T::Null, {}, "a[1]"}, {T::EndArray, {}, "a"},
@@ -146,12 +148,12 @@ TEST_CASE("line breaks are counted wherever whitespace is allowed", "[json_text_
     CHECK(reader.LineNumber() == 7);
     CHECK(reader.LinePosition() == 1);
 
-    JsonTextReader empty("{\n}");
+    strict_text_reader empty("{\n}");
     CHECK(read_all(empty) == std::vector<Token>{{T::StartObject}, {T::EndObject}});
 }
 
 TEST_CASE("Read after Close throws", "[json_text_reader]") {
-    JsonTextReader reader("[]");
+    strict_text_reader reader("[]");
     REQUIRE(reader.Read());
     reader.Close();
     // Close() keeps the container stack, so the path still names the open
@@ -160,7 +162,7 @@ TEST_CASE("Read after Close throws", "[json_text_reader]") {
 }
 
 TEST_CASE("CR LF and a lone CR each end one line", "[json_text_reader]") {
-    JsonTextReader reader("[\r\ntrue,\rnull]");
+    strict_text_reader reader("[\r\ntrue,\rnull]");
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK(reader.LineNumber() == 2);
@@ -201,7 +203,7 @@ TEST_CASE("error messages and positions", "[json_text_reader]") {
 }
 
 TEST_CASE("MaxDepth errors carry the text position", "[json_text_reader]") {
-    JsonTextReader reader("[[]]");
+    strict_text_reader reader("[[]]");
     reader.MaxDepth(1);
     REQUIRE(reader.Read());
     CHECK_THROWS_WITH(reader.Read(),
@@ -256,19 +258,19 @@ TEST_CASE("strict mode throws at an unexpected end of input",
 }
 
 TEST_CASE("multiple root values with SupportMultipleContent", "[json_text_reader]") {
-    JsonTextReader spaced("true {} [null]");
+    strict_text_reader spaced("true {} [null]");
     spaced.SupportMultipleContent(true);
     CHECK(read_all(spaced) ==
           std::vector<Token>{{T::Boolean, true}, {T::StartObject}, {T::EndObject}, {T::StartArray},
                              {T::Null, {}, "[0]"}, {T::EndArray}});
 
     // Commas between root values are accepted too.
-    JsonTextReader commas("true,false");
+    strict_text_reader commas("true,false");
     commas.SupportMultipleContent(true);
     CHECK(read_all(commas) == std::vector<Token>{{T::Boolean, true}, {T::Boolean, false}});
 
     // No values at all is fine.
-    JsonTextReader empty("  ");
+    strict_text_reader empty("  ");
     empty.SupportMultipleContent(true);
     CHECK(read_all(empty).empty());
 

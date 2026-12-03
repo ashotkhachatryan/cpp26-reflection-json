@@ -1,6 +1,8 @@
-// M1.9: JsonTextReader over std::istream gives the same results as over
+// M1.9: strict_text_reader over std::istream gives the same results as over
 // a string.
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -21,7 +23,7 @@ namespace {
 
 // Everything a reader reports, token by token, ending with the error if
 // there is one.
-std::vector<std::string> trace(JsonTextReader& reader) {
+std::vector<std::string> trace(strict_text_reader& reader) {
     std::vector<std::string> lines;
     try {
         while (reader.Read()) {
@@ -78,23 +80,23 @@ TEST_CASE("a stream reads like the same text in a string", "[json_text_reader][s
              "",
          }) {
         INFO(json);
-        JsonTextReader from_string(json);
+        strict_text_reader from_string(json);
         const auto expected = trace(from_string);
 
         std::istringstream stream{std::string(json)};
-        JsonTextReader from_stream(stream);
+        strict_text_reader from_stream(stream);
         CHECK(trace(from_stream) == expected);
 
         trickle_buffer buffer{std::string(json)};
         std::istream trickle(&buffer);
-        JsonTextReader one_byte_at_a_time(trickle);
+        strict_text_reader one_byte_at_a_time(trickle);
         CHECK(trace(one_byte_at_a_time) == expected);
     }
 }
 
 TEST_CASE("values from a stream", "[json_text_reader][stream]") {
     std::istringstream stream(R"({"name":"x","n":[1,2]})");
-    JsonTextReader reader(stream);
+    strict_text_reader reader(stream);
     REQUIRE(reader.Read());
     REQUIRE(reader.Read());
     CHECK(std::get<std::string>(reader.Value()) == "name");
@@ -108,7 +110,7 @@ TEST_CASE("values from a stream", "[json_text_reader][stream]") {
 
 TEST_CASE("a UTF-8 byte order mark at the start of a stream is skipped", "[json_text_reader][stream]") {
     std::istringstream stream("\xEF\xBB\xBF[1]");
-    JsonTextReader reader(stream);
+    strict_text_reader reader(stream);
     REQUIRE(reader.Read());
     CHECK(reader.TokenType() == JsonToken::StartArray);
     CHECK(reader.LinePosition() == 1);
@@ -117,7 +119,7 @@ TEST_CASE("a UTF-8 byte order mark at the start of a stream is skipped", "[json_
 
     // Only at the start: a byte order mark later is an unexpected character.
     std::istringstream later("[\xEF\xBB\xBF" "1]");
-    JsonTextReader second(later);
+    strict_text_reader second(later);
     REQUIRE(second.Read());
     CHECK_THROWS_WITH(second.Read(),
                       "Unexpected character encountered while parsing value: \xEF\xBB\xBF. Path '', line 1, position 1.");
@@ -128,7 +130,7 @@ TEST_CASE("the reader takes only the text it needs", "[json_text_reader][stream]
     // next one arrives.
     trickle_buffer buffer("[1] {\"a\":true} 7 ");
     std::istream stream(&buffer);
-    JsonTextReader reader(stream);
+    strict_text_reader reader(stream);
     reader.SupportMultipleContent(true);
     CHECK(buffer.taken() == 0);
     REQUIRE(reader.Read());
@@ -154,12 +156,12 @@ TEST_CASE("the reader takes only the text it needs", "[json_text_reader][stream]
 TEST_CASE("a byte order mark split over reads is skipped", "[json_text_reader][stream]") {
     trickle_buffer buffer("\xEF\xBB\xBF\"x\"");
     std::istream stream(&buffer);
-    JsonTextReader reader(stream);
+    strict_text_reader reader(stream);
     CHECK(reader.ReadAsString() == "x");
 
     trickle_buffer short_buffer("\xEF");
     std::istream short_stream(&short_buffer);
-    JsonTextReader short_reader(short_stream);
+    strict_text_reader short_reader(short_stream);
     CHECK_THROWS_WITH(short_reader.Read(),
                       "Unexpected character encountered while parsing value: \\xEF. Path '', line 0, position 0.");
 }
@@ -167,16 +169,16 @@ TEST_CASE("a byte order mark split over reads is skipped", "[json_text_reader][s
 TEST_CASE("the stream must outlive the reader's reads", "[json_text_reader][stream]") {
     // The reader is move-only and keeps what it has read when moved.
     std::istringstream stream("[true]");
-    JsonTextReader first(stream);
+    strict_text_reader first(stream);
     REQUIRE(first.Read());
-    JsonTextReader moved = std::move(first);
+    strict_text_reader moved = std::move(first);
     REQUIRE(moved.Read());
     CHECK(std::get<bool>(moved.Value()));
 }
 
 TEST_CASE("several documents in one stream", "[json_text_reader][stream]") {
     std::istringstream stream("{\"a\":1} [2]\n\"three\"");
-    JsonTextReader reader(stream);
+    strict_text_reader reader(stream);
     reader.SupportMultipleContent(true);
     std::vector<JsonToken> tokens;
     while (reader.Read()) {

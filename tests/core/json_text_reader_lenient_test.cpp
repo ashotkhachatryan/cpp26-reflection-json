@@ -20,7 +20,6 @@ namespace {
 
 JsonTextReader lenient(std::string_view json) {
     JsonTextReader reader(json);
-    reader.StrictMode(false);
     return reader;
 }
 
@@ -50,13 +49,16 @@ using enum JsonToken;
 
 } // namespace
 
-TEST_CASE("the reader is strict unless told otherwise", "[lenient]") {
+TEST_CASE("strict mode accepts none of this", "[lenient]") {
     JsonTextReader reader("/**/1");
+    CHECK_FALSE(reader.StrictMode());
+    reader.StrictMode(true);
     CHECK(reader.StrictMode());
     CHECK_THROWS_AS(reader.Read(), JsonReaderException);
     for (const char* json : {"'a'", "[1,]", "NaN", "undefined", "0x1", "\v1", "new Date()", "{a:1}"}) {
         INFO(json);
         JsonTextReader strict(json);
+        strict.StrictMode(true);
         CHECK_THROWS_AS([&] {
             while (strict.Read()) {
             }
@@ -273,7 +275,6 @@ TEST_CASE("constructors", "[lenient]") {
 TEST_CASE("the lenient reader works over streams", "[lenient]") {
     std::istringstream stream("/*c*/{a:'x',b:[0x1F,,],}//end");
     JsonTextReader reader(stream);
-    reader.StrictMode(false);
     std::vector<JsonToken> out;
     while (reader.Read()) {
         out.push_back(reader.TokenType());

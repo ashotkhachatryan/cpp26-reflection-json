@@ -19,13 +19,11 @@ namespace {
 
 std::unique_ptr<JToken> load(std::string_view json, const JsonLoadSettings& settings = {}) {
     JsonTextReader reader(json);
-    reader.StrictMode(false);
     return JToken::Load(reader, settings);
 }
 
 JConstructor constructor(std::string_view json) {
     JsonTextReader reader(json);
-    reader.StrictMode(false);
     return JConstructor::Load(reader);
 }
 

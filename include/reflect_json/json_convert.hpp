@@ -91,7 +91,9 @@ public:
     template <typename T>
     static void PopulateObject(std::string_view json, T& target) {
         JsonTextReader reader(json);
-        JsonSerializer::CreateDefault().Populate(reader, target);
+        const JsonSerializer serializer = JsonSerializer::CreateDefault();
+        reader.StrictMode(serializer.strict_mode_);
+        serializer.Populate(reader, target);
     }
 
     /// Fills an existing value from JSON text with the given settings. Text
@@ -100,7 +102,9 @@ public:
     template <typename T>
     static void PopulateObject(std::string_view json, T& target, const JsonSerializerSettings& settings) {
         JsonTextReader reader(json);
-        JsonSerializer::CreateDefault(settings).Populate(reader, target);
+        const JsonSerializer serializer = JsonSerializer::CreateDefault(settings);
+        reader.StrictMode(serializer.strict_mode_);
+        serializer.Populate(reader, target);
         if (settings.CheckAdditionalContent.value_or(false)) {
             detail::check_additional_content(reader);
         }
@@ -123,6 +127,7 @@ private:
             serializer.CheckAdditionalContent(true);
         }
         JsonTextReader reader(json);
+        reader.StrictMode(serializer.strict_mode_);
         return serializer.Deserialize<T>(reader);
     }
 };

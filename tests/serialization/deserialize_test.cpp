@@ -255,8 +255,8 @@ TEST_CASE("an object needs a JSON object", "[deserialize]") {
 }
 
 TEST_CASE("an unfinished document", "[deserialize]") {
-    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Product>(R"({"Name":"A")"), JsonReaderException);
-    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Product>(R"({"Name":)"), JsonReaderException);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Product>(R"({"Name":"A")"), JsonSerializationException);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Product>(R"({"Name":)"), JsonSerializationException);
 }
 
 TEST_CASE("JsonSerializer reads from the reader's current token", "[deserialize]") {

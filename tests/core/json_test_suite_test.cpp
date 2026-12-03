@@ -1,5 +1,7 @@
 // M1.10: JSONTestSuite's parsing tests (tests/data/JSONTestSuite).
 #include <reflect_json/core/exceptions.hpp>
+#include "strict_text_reader.hpp"
+
 #include <reflect_json/core/json_text_reader.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -41,7 +43,7 @@ std::vector<suite_file> files_starting_with(std::string_view prefix) {
 
 // Reads the whole document. Returns true if it is accepted and false if
 // the reader throws JsonReaderException; any other exception fails the test.
-bool accepts(JsonTextReader& reader) {
+bool accepts(strict_text_reader& reader) {
     try {
         while (reader.Read()) {
         }
@@ -52,13 +54,13 @@ bool accepts(JsonTextReader& reader) {
 }
 
 bool accepts_string(const std::string& text) {
-    JsonTextReader reader(text);
+    strict_text_reader reader(text);
     return accepts(reader);
 }
 
 bool accepts_stream(const std::string& text) {
     std::istringstream stream(text);
-    JsonTextReader reader(stream);
+    strict_text_reader reader(stream);
     return accepts(reader);
 }
 
