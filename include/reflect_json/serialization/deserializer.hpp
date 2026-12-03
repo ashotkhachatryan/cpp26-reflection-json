@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/date_time.hpp>
 #include <reflect_json/core/decimal.hpp>
 #include <reflect_json/core/detail/float_format.hpp>
 #include <reflect_json/core/exceptions.hpp>
@@ -146,7 +147,8 @@ inline std::string describe_current_value(const JsonReader& reader) {
                 return v ? "True" : "False";
             } else if constexpr (std::same_as<V, double>) {
                 return format_double(v, false);
-            } else if constexpr (std::same_as<V, BigInteger> || std::same_as<V, Decimal>) {
+            } else if constexpr (std::same_as<V, BigInteger> || std::same_as<V, Decimal> ||
+                                 std::same_as<V, DateTime>) {
                 return v.ToString();
             } else if constexpr (std::same_as<V, std::vector<std::uint8_t>>) {
                 return "System.Byte[]";
@@ -235,6 +237,8 @@ bool advance_for(JsonReader& reader, const serialization_context& context) {
             (void)reader.ReadAsDecimal();
         } else if constexpr (category == type_category::bytes) {
             (void)reader.ReadAsBytes();
+        } else if constexpr (category == type_category::date) {
+            (void)reader.ReadAsDateTime();
         } else {
             return read_skipping_comments(reader);
         }
@@ -355,6 +359,37 @@ bool in_range(const TokenValue& value, T& out) {
         }
     }
     return false;
+}
+
+template <typename Duration>
+void from_date_time(const DateTime& date, std::chrono::sys_time<Duration>& out) {
+    out = date.ToSysTime<Duration>();
+}
+
+template <typename Duration>
+void from_date_time(const DateTime& date, std::chrono::local_time<Duration>& out) {
+    out = date.ToLocalTime<Duration>();
+}
+
+inline void from_date_time(const DateTime& date, DateTime& out) { out = date; }
+
+/// Reads a Date token, or the text of one.
+template <typename T>
+void read_date(JsonReader& reader, T& out) {
+    std::optional<DateTime> date;
+    if (const auto* held = std::get_if<DateTime>(&reader.Value())) {
+        date = *held;
+    } else if (const auto* text = std::get_if<std::string>(&reader.Value())) {
+        date = DateTime::TryParse(*text);
+    }
+    if (!date) {
+        throw_conversion_error<T>(reader);
+    }
+    try {
+        from_date_time(*date, out);
+    } catch (const std::out_of_range&) {
+        throw_conversion_error<T>(reader);
+    }
 }
 
 template <typename T>
@@ -774,7 +809,7 @@ consteval json_shape shape_of() {
         return json_shape::integer;
     } else if constexpr (category == type_category::primitive) {
         return json_shape::number;
-    } else if constexpr (category == type_category::string) {
+    } else if constexpr (category == type_category::string || category == type_category::date) {
         return json_shape::string;
     } else if constexpr (category == type_category::sequence) {
         return json_shape::array;
@@ -1015,6 +1050,8 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             const auto& bytes = std::get<std::vector<std::uint8_t>>(reader.Value());
             out.assign(reinterpret_cast<const typename T::value_type*>(bytes.data()),
                        reinterpret_cast<const typename T::value_type*>(bytes.data() + bytes.size()));
+        } else if constexpr (category == type_category::date) {
+            read_date(reader, out);
         } else if constexpr (category == type_category::enumeration) {
             read_enum(reader, out);
         } else if constexpr (category == type_category::sequence) {

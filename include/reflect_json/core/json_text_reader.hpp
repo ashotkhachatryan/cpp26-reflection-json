@@ -109,6 +109,11 @@ public:
     /// `true`, `false`, objects and arrays throw.
     std::optional<Decimal> ReadAsDecimal() override;
 
+    /// Reads the next value as a date and time, as
+    /// JsonReader::ReadAsDateTime() does. Anything but a string or null
+    /// throws as an unexpected character.
+    std::optional<DateTime> ReadAsDateTime() override;
+
     /// Reads the next value as bytes, as JsonReader::ReadAsBytes() does. A
     /// number, `true` or `false` throws as an unexpected character.
     std::optional<std::vector<std::uint8_t>> ReadAsBytes() override;
@@ -125,7 +130,7 @@ public:
 private:
     /// What the current read is for. Typed reads change how some values are
     /// parsed and where unexpected characters are reported.
-    enum class read_type { read, as_string, as_boolean, as_int32, as_int64, as_double, as_decimal, as_bytes };
+    enum class read_type { read, as_string, as_boolean, as_int32, as_int64, as_double, as_decimal, as_date_time, as_bytes };
 
     [[nodiscard]] bool reading_integer() const noexcept {
         return read_type_ == read_type::as_int32 || read_type_ == read_type::as_int64;

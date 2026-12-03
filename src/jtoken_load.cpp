@@ -60,8 +60,13 @@ public:
         case JsonToken::Bytes:
             result = std::make_unique<JValue>(std::get<std::vector<std::uint8_t>>(data));
             break;
+        case JsonToken::Date:
+            if (const auto* date = std::get_if<DateTime>(&data)) {
+                result = std::make_unique<JValue>(*date);
+                break;
+            }
+            [[fallthrough]];
         default:
-            // Strings, and dates until dates have a type of their own.
             result = std::make_unique<JValue>(JValue(JTokenType::String, to_value_data(data)));
             break;
         }

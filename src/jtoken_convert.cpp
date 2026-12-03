@@ -394,6 +394,21 @@ BigInteger token_to_big_integer(const JToken& token) {
         value.Value());
 }
 
+DateTime token_to_date_time(const JToken& token) {
+    const JValue& value =
+        value_for(token, {JTokenType::Date, JTokenType::String, JTokenType::Comment, JTokenType::Raw}, "DateTime");
+    if (const auto* date = std::get_if<DateTime>(&value.Value())) {
+        return *date;
+    }
+    if (const auto* text = std::get_if<std::string>(&value.Value())) {
+        if (const auto date = DateTime::TryParse(trim(*text))) {
+            return *date;
+        }
+        throw std::invalid_argument("String '" + *text + "' was not recognized as a valid DateTime.");
+    }
+    cannot_convert(token, "DateTime");
+}
+
 Decimal token_to_decimal(const JToken& token) {
     const JValue& value = value_for(token, number_types, "Decimal");
     const auto parse = [](std::string_view text) {

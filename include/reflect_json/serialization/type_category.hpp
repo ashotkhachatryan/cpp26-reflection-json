@@ -2,8 +2,10 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/date_time.hpp>
 #include <reflect_json/core/decimal.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -25,6 +27,7 @@ enum class type_category {
     primitive,  ///< bool, integers, floating point, BigInteger, Decimal: a JSON literal or number.
     string,     ///< std::string, std::string_view, C strings and char: a JSON string.
     bytes,      ///< std::vector<std::uint8_t> and std::vector<std::byte>: a base64 string.
+    date,       ///< DateTime and chrono's sys_time and local_time: an ISO 8601 string.
     enumeration,///< An enum: its underlying integer by default.
     nullable,   ///< std::optional, smart pointers and pointers: null or the value.
     sequence,   ///< A range of values, such as std::vector, std::set or std::array: an array.
@@ -65,6 +68,13 @@ concept has_category_override = requires {
 };
 
 template <typename T>
+struct is_date : std::is_same<T, DateTime> {};
+template <typename D>
+struct is_date<std::chrono::sys_time<D>> : std::true_type {};
+template <typename D>
+struct is_date<std::chrono::local_time<D>> : std::true_type {};
+
+template <typename T>
 concept is_char_type = std::same_as<T, char> || std::same_as<T, char8_t>;
 
 } // namespace detail
@@ -86,6 +96,11 @@ concept json_string = std::same_as<T, std::string> || std::same_as<T, std::strin
 /// A vector of bytes, written as base64.
 template <typename T>
 concept json_bytes = std::same_as<T, std::vector<std::uint8_t>> || std::same_as<T, std::vector<std::byte>>;
+
+/// A date and time: DateTime, std::chrono::sys_time or
+/// std::chrono::local_time.
+template <typename T>
+concept json_date = detail::is_date<T>::value;
 
 /// std::optional, std::unique_ptr, std::shared_ptr or a pointer.
 template <typename T>
@@ -137,6 +152,8 @@ consteval type_category detect_category() {
         return type_category::string;
     } else if constexpr (json_bytes<T>) {
         return type_category::bytes;
+    } else if constexpr (json_date<T>) {
+        return type_category::date;
     } else if constexpr (std::is_enum_v<T>) {
         return type_category::enumeration;
     } else if constexpr (json_nullable<T>) {

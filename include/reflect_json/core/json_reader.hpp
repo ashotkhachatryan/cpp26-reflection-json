@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/date_time.hpp>
 #include <reflect_json/core/decimal.hpp>
 #include <reflect_json/core/detail/json_position.hpp>
 #include <reflect_json/core/exceptions.hpp>
@@ -26,11 +27,11 @@ namespace reflect_json {
 /// - `double`, or Decimal when reading exact decimals: `Float`;
 /// - `std::string` (UTF-8): `String`, `PropertyName`, `Comment`, `Raw`, and the
 ///   name of a `StartConstructor`;
-/// - `std::vector<std::uint8_t>`: `Bytes`.
-///
-/// Dates are added by a later step.
+/// - `std::vector<std::uint8_t>`: `Bytes`;
+/// - DateTime: `Date`.
 using TokenValue = std::variant<std::monostate, bool, std::int64_t, std::uint64_t, BigInteger, double,
-                                std::string, std::vector<std::uint8_t>, Decimal>;
+                                std::string, std::vector<std::uint8_t>, Decimal,
+                                DateTime>;
 
 /// What a number with a decimal point or an exponent is read as.
 enum class FloatParseHandling {
@@ -133,6 +134,15 @@ public:
     /// object and the end of the input give no value. Any other string or
     /// token throws JsonReaderException.
     virtual std::optional<Decimal> ReadAsDecimal();
+
+    /// Reads the next value as a date and time.
+    ///
+    /// Comments are skipped. A string is parsed as DateTime::TryParse() does;
+    /// an empty string gives no value and becomes a Null token. The current
+    /// token becomes a Date. Null, the end of an array or object and the end
+    /// of the input give no value. Any other string or token throws
+    /// JsonReaderException.
+    virtual std::optional<DateTime> ReadAsDateTime();
 
     /// Reads the next value as bytes.
     ///

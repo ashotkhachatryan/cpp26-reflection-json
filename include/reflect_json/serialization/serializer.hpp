@@ -183,6 +183,8 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
     } else if constexpr (category == type_category::bytes) {
         writer.WriteValue(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(value.data()),
                                                         value.size()));
+    } else if constexpr (category == type_category::date) {
+        writer.WriteValue(DateTime(value));
     } else if constexpr (category == type_category::enumeration) {
         writer.WriteValue(static_cast<std::underlying_type_t<T>>(value));
     } else if constexpr (category == type_category::nullable) {

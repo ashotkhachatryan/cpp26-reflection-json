@@ -114,6 +114,7 @@ void JsonWriter::WriteValue(std::optional<float> value) {
 }
 
 void JsonWriter::WriteValue(std::string_view) { InternalWriteValue(JsonToken::String); }
+void JsonWriter::WriteValue(const DateTime&) { InternalWriteValue(JsonToken::Date); }
 void JsonWriter::WriteValue(const Decimal&) { InternalWriteValue(JsonToken::Float); }
 void JsonWriter::WriteValue(const BigInteger&) { InternalWriteValue(JsonToken::Integer); }
 void JsonWriter::WriteValue(std::span<const std::uint8_t>) { InternalWriteValue(JsonToken::Bytes); }
@@ -175,7 +176,7 @@ void JsonWriter::WriteToken(JsonToken token, const TokenValue& value) {
     case JsonToken::Bytes:
         WriteValue(std::span<const std::uint8_t>(value_as<std::vector<std::uint8_t>>(value, token)));
         break;
-    case JsonToken::Date: throw std::invalid_argument("Date tokens are not supported yet.");
+    case JsonToken::Date: WriteValue(value_as<DateTime>(value, token)); break;
     default: throw std::invalid_argument("Unexpected token type.");
     }
 }

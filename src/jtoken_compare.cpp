@@ -81,6 +81,8 @@ std::size_t value_hash(const JValue& value) {
                 // A Decimal may equal a double.
                 const double number = held.ToDouble();
                 return std::hash<double>{}(number == 0 ? 0.0 : number);
+            } else if constexpr (std::same_as<H, DateTime>) {
+                return std::hash<std::string>{}(held.ToString());
             } else if constexpr (std::same_as<H, std::string> || std::same_as<H, bool>) {
                 return std::hash<H>{}(held);
             } else if constexpr (std::same_as<H, std::vector<std::uint8_t>>) {

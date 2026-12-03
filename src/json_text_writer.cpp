@@ -245,6 +245,13 @@ void JsonTextWriter::WriteValue(std::string_view value) {
     write_escaped(value);
 }
 
+void JsonTextWriter::WriteValue(const DateTime& value) {
+    JsonWriter::WriteValue(value);
+    write(quote_char_);
+    write(value.ToString());
+    write(quote_char_);
+}
+
 void JsonTextWriter::WriteValue(const Decimal& value) {
     JsonWriter::WriteValue(value);
     write(value.ToString());

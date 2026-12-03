@@ -278,7 +278,7 @@ bool JsonTextReader::parse_value() {
         case '7':
         case '8':
         case '9':
-            if (read_type_ == read_type::as_bytes) {
+            if (read_type_ == read_type::as_bytes || read_type_ == read_type::as_date_time) {
                 throw_unexpected_character_in_typed_read();
             }
             parse_number();
@@ -286,7 +286,7 @@ bool JsonTextReader::parse_value() {
         case 't':
         case 'f':
             if (reading_integer() || read_type_ == read_type::as_double || read_type_ == read_type::as_decimal ||
-                read_type_ == read_type::as_bytes) {
+                read_type_ == read_type::as_date_time || read_type_ == read_type::as_bytes) {
                 throw_unexpected_character_in_typed_read();
             }
             if (c == 't') {
@@ -987,6 +987,12 @@ std::optional<Decimal> JsonTextReader::ReadAsDecimal() {
     read_type_ = read_type::as_decimal;
     const read_type_scope scope{read_type_};
     return JsonReader::ReadAsDecimal();
+}
+
+std::optional<DateTime> JsonTextReader::ReadAsDateTime() {
+    read_type_ = read_type::as_date_time;
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsDateTime();
 }
 
 std::optional<std::vector<std::uint8_t>> JsonTextReader::ReadAsBytes() {

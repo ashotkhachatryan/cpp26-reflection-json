@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/date_time.hpp>
 #include <reflect_json/core/decimal.hpp>
 #include <reflect_json/core/detail/json_position.hpp>
 #include <reflect_json/core/exceptions.hpp>
@@ -128,6 +129,8 @@ public:
     virtual void WriteValue(std::string_view value);
     /// Writes an integer of any size.
     virtual void WriteValue(const BigInteger& value);
+    /// Writes a date and time, as an ISO 8601 string in JSON text.
+    virtual void WriteValue(const DateTime& value);
     /// Writes an exact decimal, with a decimal point: 1 as `1.0`.
     virtual void WriteValue(const Decimal& value);
     /// Writes bytes, as base64 in JSON text.
@@ -174,8 +177,7 @@ public:
     /// a property name, constructor name, comment or raw JSON; a number for
     /// Integer and Float; and so on. An empty value writes null for String,
     /// and nothing extra for tokens that have no value. A value that doesn't
-    /// fit the token throws std::invalid_argument. Date tokens are not
-    /// supported yet and throw std::invalid_argument.
+    /// fit the token throws std::invalid_argument.
     void WriteToken(JsonToken token, const TokenValue& value);
 
     /// Writes the reader's current token. With `writeChildren`, a start

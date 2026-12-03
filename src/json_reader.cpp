@@ -61,6 +61,8 @@ std::optional<std::string> primitive_text(const TokenValue& value) {
                 return std::to_string(v);
             } else if constexpr (std::is_same_v<V, BigInteger> || std::is_same_v<V, Decimal>) {
                 return v.ToString();
+            } else if constexpr (std::is_same_v<V, DateTime>) {
+                return v.ToString();
             } else if constexpr (std::is_same_v<V, double>) {
                 if (std::isnan(v)) {
                     return "NaN";
@@ -406,6 +408,32 @@ std::optional<Decimal> JsonReader::read_decimal_string() {
     }
     SetToken(JsonToken::Float, value, false);
     return value;
+}
+
+std::optional<DateTime> JsonReader::ReadAsDateTime() {
+    const JsonToken token = ReadContentToken();
+    switch (token) {
+    case JsonToken::None:
+    case JsonToken::Null:
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
+    case JsonToken::Date: return std::get<DateTime>(value_);
+    case JsonToken::String: {
+        const auto& text = std::get<std::string>(value_);
+        if (text.empty()) {
+            SetToken(JsonToken::Null, {}, false);
+            return std::nullopt;
+        }
+        const auto value = DateTime::TryParse(text);
+        if (!value) {
+            throw CreateException(std::format("Could not convert string to DateTime: {}.", text));
+        }
+        SetToken(JsonToken::Date, *value, false);
+        return value;
+    }
+    default:
+        throw CreateException(std::format("Error reading date. Unexpected token: {}.", token));
+    }
 }
 
 std::optional<std::vector<std::uint8_t>> JsonReader::ReadAsBytes() {

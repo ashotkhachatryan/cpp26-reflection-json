@@ -80,6 +80,9 @@ void JTokenReader::enter(const JToken& token) {
     case JTokenType::Raw:
         SetToken(JsonToken::Raw, value());
         break;
+    case JTokenType::Date:
+        SetToken(JsonToken::Date, value());
+        break;
     case JTokenType::Bytes:
         SetToken(JsonToken::Bytes, value());
         break;
