@@ -40,6 +40,7 @@ add_executable(reflect_json_tests
   converters/string_enum_converter_test.cpp
   serialization/annotations_test.cpp
   serialization/constructor_test.cpp
+  serialization/date_converters_test.cpp
   serialization/date_parse_test.cpp
   serialization/date_settings_test.cpp
   serialization/date_test.cpp
