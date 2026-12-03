@@ -47,6 +47,8 @@ std::string key_to_string(const K& key) {
         return format_single(key, false);
     } else if constexpr (std::integral<K>) {
         return std::to_string(key);
+    } else if constexpr (json_text<K>) {
+        return text_conversion<K>::to_text(key);
     } else if constexpr (std::is_enum_v<K>) {
         if (auto name = enum_to_string(key)) {
             return std::move(*name);
@@ -183,6 +185,8 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
     } else if constexpr (category == type_category::bytes) {
         writer.WriteValue(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(value.data()),
                                                         value.size()));
+    } else if constexpr (category == type_category::text) {
+        writer.WriteValue(std::string_view(std::string(text_conversion<T>::to_text(value))));
     } else if constexpr (category == type_category::date) {
         writer.WriteValue(DateTime(value));
     } else if constexpr (category == type_category::enumeration) {

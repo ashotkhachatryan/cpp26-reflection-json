@@ -2,14 +2,42 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <ratio>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace reflect_json {
+
+namespace detail {
+
+/// A duration from whole seconds and a part of a second, rounded down.
+/// Throws std::out_of_range if it doesn't fit.
+template <typename Duration>
+[[nodiscard]] Duration from_seconds(std::chrono::seconds whole, std::chrono::nanoseconds fraction) {
+    using namespace std::chrono;
+    using rep = typename Duration::rep;
+    if constexpr (std::is_floating_point_v<rep>) {
+        return duration_cast<Duration>(whole) + duration_cast<Duration>(fraction);
+    } else if constexpr (std::ratio_less_v<typename Duration::period, std::ratio<1>>) {
+        if (whole >= duration_cast<seconds>(Duration::max()) || whole < duration_cast<seconds>(Duration::min())) {
+            throw std::out_of_range("The time doesn't fit the type.");
+        }
+        return duration_cast<Duration>(whole) + floor<Duration>(fraction);
+    } else {
+        const auto result = floor<duration<std::int64_t, typename Duration::period>>(whole);
+        if (!std::in_range<rep>(result.count())) {
+            throw std::out_of_range("The time doesn't fit the type.");
+        }
+        return Duration(static_cast<rep>(result.count()));
+    }
+}
+
+} // namespace detail
 
 /// What is known about the time zone of a DateTime.
 enum class DateTimeKind {
@@ -70,14 +98,14 @@ public:
     /// std::out_of_range if it doesn't fit.
     template <typename Duration = std::chrono::seconds>
     [[nodiscard]] std::chrono::local_time<Duration> ToLocalTime() const {
-        return std::chrono::local_time<Duration>(convert<Duration>(seconds_.time_since_epoch()));
+        return std::chrono::local_time<Duration>(detail::from_seconds<Duration>(seconds_.time_since_epoch(), fraction_));
     }
 
     /// The time in UTC, rounded down to `Duration`; an Unspecified time is
     /// taken to be in UTC. Throws std::out_of_range if it doesn't fit.
     template <typename Duration = std::chrono::seconds>
     [[nodiscard]] std::chrono::sys_time<Duration> ToSysTime() const {
-        return std::chrono::sys_time<Duration>(convert<Duration>(seconds_.time_since_epoch() - offset_));
+        return std::chrono::sys_time<Duration>(detail::from_seconds<Duration>(seconds_.time_since_epoch() - offset_, fraction_));
     }
 
     /// The part of a second.
@@ -148,24 +176,6 @@ private:
 
     /// Parses text that starts with `/Date(`.
     [[nodiscard]] static std::optional<DateTime> parse_microsoft(std::string_view text) noexcept;
-
-    /// A time since the epoch with the part of a second added.
-    template <typename Duration>
-    [[nodiscard]] Duration convert(std::chrono::seconds since_epoch) const {
-        using namespace std::chrono;
-        using rep = typename Duration::rep;
-        if constexpr (std::is_floating_point_v<rep>) {
-            return duration_cast<Duration>(since_epoch) + duration_cast<Duration>(fraction_);
-        } else if constexpr (std::ratio_less_v<typename Duration::period, std::ratio<1>>) {
-            if (since_epoch >= duration_cast<seconds>(Duration::max()) ||
-                since_epoch <= duration_cast<seconds>(Duration::min())) {
-                throw std::out_of_range("DateTime: the time doesn't fit the type.");
-            }
-            return duration_cast<Duration>(since_epoch) + floor<Duration>(fraction_);
-        } else {
-            return floor<Duration>(since_epoch);
-        }
-    }
 
     std::chrono::local_seconds seconds_ = std::chrono::local_days(std::chrono::year(1) / 1 / 1);
     std::chrono::nanoseconds fraction_{0};

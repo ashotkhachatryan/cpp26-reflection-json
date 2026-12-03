@@ -265,6 +265,8 @@ bool advance_for(JsonReader& reader, const serialization_context& context) {
             (void)reader.ReadAsDecimal();
         } else if constexpr (category == type_category::bytes) {
             (void)reader.ReadAsBytes();
+        } else if constexpr (category == type_category::text) {
+            (void)reader.ReadAsString();
         } else if constexpr (category == type_category::date) {
             (void)reader.ReadAsDateTime();
         } else {
@@ -731,6 +733,8 @@ std::optional<K> key_from_string(std::string_view text) {
             return std::nullopt;
         }
         return value;
+    } else if constexpr (json_text<K>) {
+        return text_conversion<K>::from_text(text);
     } else if constexpr (std::is_enum_v<K>) {
         return parse_enum<K>(text);
     } else {
@@ -837,7 +841,8 @@ consteval json_shape shape_of() {
         return json_shape::integer;
     } else if constexpr (category == type_category::primitive) {
         return json_shape::number;
-    } else if constexpr (category == type_category::string || category == type_category::date) {
+    } else if constexpr (category == type_category::string || category == type_category::text ||
+                         category == type_category::date) {
         return json_shape::string;
     } else if constexpr (category == type_category::sequence) {
         return json_shape::array;
@@ -1090,6 +1095,17 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             const auto& bytes = std::get<std::vector<std::uint8_t>>(reader.Value());
             out.assign(reinterpret_cast<const typename T::value_type*>(bytes.data()),
                        reinterpret_cast<const typename T::value_type*>(bytes.data() + bytes.size()));
+        } else if constexpr (category == type_category::text) {
+            const TokenValue& value = reader.Value();
+            const auto* text = std::get_if<std::string>(&value);
+            const auto* date = std::get_if<DateTime>(&value);
+            auto result = text != nullptr   ? text_conversion<T>::from_text(*text)
+                          : date != nullptr ? text_conversion<T>::from_text(date->ToString())
+                                            : std::nullopt;
+            if (!result) {
+                throw_conversion_error<T>(reader);
+            }
+            out = std::move(*result);
         } else if constexpr (category == type_category::date) {
             read_date(reader, out);
         } else if constexpr (category == type_category::enumeration) {

@@ -4,6 +4,7 @@
 #include <reflect_json/core/big_integer.hpp>
 #include <reflect_json/core/date_time.hpp>
 #include <reflect_json/core/decimal.hpp>
+#include <reflect_json/serialization/text_conversion.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -27,6 +28,7 @@ enum class type_category {
     primitive,  ///< bool, integers, floating point, BigInteger, Decimal: a JSON literal or number.
     string,     ///< std::string, std::string_view, C strings and char: a JSON string.
     bytes,      ///< std::vector<std::uint8_t> and std::vector<std::byte>: a base64 string.
+    text,       ///< A type with a text_conversion, such as chrono's durations: a JSON string.
     date,       ///< DateTime and chrono's sys_time and local_time: an ISO 8601 string.
     enumeration,///< An enum: its underlying integer by default.
     nullable,   ///< std::optional, smart pointers and pointers: null or the value.
@@ -152,6 +154,8 @@ consteval type_category detect_category() {
         return type_category::string;
     } else if constexpr (json_bytes<T>) {
         return type_category::bytes;
+    } else if constexpr (json_text<T>) {
+        return type_category::text;
     } else if constexpr (json_date<T>) {
         return type_category::date;
     } else if constexpr (std::is_enum_v<T>) {

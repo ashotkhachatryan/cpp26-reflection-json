@@ -63,6 +63,7 @@ add_executable(reflect_json_tests
   serialization/serialization_errors_test.cpp
   serialization/settings_test.cpp
   serialization/serialize_test.cpp
+  serialization/time_text_test.cpp
   serialization/type_category_test.cpp
   serialization/variant_test.cpp)
 target_link_libraries(reflect_json_tests PRIVATE
