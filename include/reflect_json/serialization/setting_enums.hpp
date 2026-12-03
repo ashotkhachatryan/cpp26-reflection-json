@@ -46,4 +46,12 @@ enum class MemberSerialization {
     Fields = 2, ///< Every data member, public or not.
 };
 
+/// What happens when a pointer leads back to an object that is being
+/// written.
+enum class ReferenceLoopHandling {
+    Error = 0,     ///< Throw a JsonSerializationException.
+    Ignore = 1,    ///< Leave out the property, element or entry.
+    Serialize = 2, ///< Write it again, which must end in some other way.
+};
+
 } // namespace reflect_json

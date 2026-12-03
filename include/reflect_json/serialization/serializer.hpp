@@ -10,6 +10,7 @@
 #include <reflect_json/serialization/settings.hpp>
 #include <reflect_json/serialization/type_category.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -124,6 +125,57 @@ void write_at(JsonWriter& writer, const void* address, const serialization_conte
     write_value(writer, *static_cast<const M*>(address), context);
 }
 
+/// Counts an object as being written, for as long as the scope lasts.
+class writing_scope {
+public:
+    template <typename T>
+    writing_scope(const T& value, const serialization_context& context) : writing_(context.writing) {
+        if (writing_ != nullptr) {
+            writing_->push_back(reference_to(value));
+        }
+    }
+    writing_scope(const writing_scope&) = delete;
+    writing_scope& operator=(const writing_scope&) = delete;
+    ~writing_scope() {
+        if (writing_ != nullptr) {
+            writing_->pop_back();
+        }
+    }
+
+private:
+    std::vector<ObjectReference>* writing_;
+};
+
+/// Whether to leave out a pointer because it leads back to an object that
+/// is being written. Throws if that is an error.
+inline bool skips_loop(const JsonWriter& writer, const written_reference& reference, const std::string* property,
+                       ReferenceLoopHandling handling, const serialization_context& context) {
+    if (reference.object.Address == nullptr || context.writing == nullptr ||
+        handling == ReferenceLoopHandling::Serialize) {
+        return false;
+    }
+    const bool found = std::ranges::any_of(*context.writing, [&](const ObjectReference& other) {
+        return other.Address == reference.object.Address && *other.Type == *reference.object.Type;
+    });
+    if (!found || handling == ReferenceLoopHandling::Ignore) {
+        return found;
+    }
+    throw JsonSerializationException::Create("Self referencing loop detected" +
+                                                 (property != nullptr ? " for property '" + *property + "'" : "") +
+                                                 " with type '" + reference.type_name + "'.",
+                                             writer.ContainerPath(), std::nullopt);
+}
+
+/// skips_loop() for an element or an entry.
+template <typename M>
+bool skips_loop(const JsonWriter& writer, const M& value, const serialization_context& context) {
+    if constexpr (may_loop<M>()) {
+        return skips_loop(writer, pointee(value), nullptr, context.reference_loop_handling, context);
+    } else {
+        return false;
+    }
+}
+
 /// handle_error() for an error while writing `value`.
 template <typename T, typename Member>
 bool handle_write_error(const JsonWriter& writer, const T& value, Member&& member,
@@ -149,6 +201,7 @@ inline void end_failed_value(JsonWriter& writer, int depth) {
 
 template <typename T>
 void write_object(JsonWriter& writer, const T& value, const serialization_context& context) {
+    const writing_scope scope(value, context);
     call_callbacks<OnSerializing>(value);
     writer.WriteStartObject();
     const int depth = open_containers(writer);
@@ -181,6 +234,11 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
                                                                  "'. Property requires a non-null value.",
                                                              writer.ContainerPath(), std::nullopt);
                 }
+            }
+            if (property.reference != nullptr &&
+                skips_loop(writer, property.reference(address), &property.property_name,
+                           property.reference_loop_handling.value_or(context.reference_loop_handling), context)) {
+                continue;
             }
             writer.WritePropertyName(property.property_name);
             property.write(writer, address, context);
@@ -224,12 +282,22 @@ void write_extension_data(JsonWriter& writer, const void* object, const serializ
     }
 }
 
+template <typename M>
+void write_tuple_item(JsonWriter& writer, const std::string& name, const M& item,
+                      const serialization_context& context) {
+    if (!skips_loop(writer, item, context)) {
+        writer.WritePropertyName(name);
+        write_value(writer, item, context);
+    }
+}
+
 template <typename T>
 void write_tuple(JsonWriter& writer, const T& value, const serialization_context& context) {
     // Tuples are objects with the properties Item1, Item2 and so on.
+    const writing_scope scope(value, context);
     writer.WriteStartObject();
     [&]<std::size_t... I>(std::index_sequence<I...>) {
-        ((writer.WritePropertyName("Item" + std::to_string(I + 1)), write_value(writer, std::get<I>(value), context)), ...);
+        (write_tuple_item(writer, "Item" + std::to_string(I + 1), std::get<I>(value), context), ...);
     }(std::make_index_sequence<std::tuple_size_v<T>>());
     writer.WriteEndObject();
 }
@@ -285,12 +353,16 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
                 value);
         }
     } else if constexpr (category == type_category::sequence) {
+        const writing_scope scope(value, context);
         writer.WriteStartArray();
         const int depth = open_containers(writer);
         std::size_t index = 0;
         for (auto&& item : value) {
             try {
-                write_value(writer, static_cast<const std::remove_cvref_t<decltype(item)>&>(item), context);
+                const std::remove_cvref_t<decltype(item)>& element = item;
+                if (!skips_loop(writer, element, context)) {
+                    write_value(writer, element, context);
+                }
             } catch (...) {
                 if (!handle_write_error(writer, value, index, context)) {
                     throw;
@@ -301,12 +373,15 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         }
         writer.WriteEndArray();
     } else if constexpr (category == type_category::map) {
+        const writing_scope scope(value, context);
         writer.WriteStartObject();
         const int depth = open_containers(writer);
         for (const auto& [key, item] : value) {
             try {
-                writer.WritePropertyName(key_to_string(key));
-                write_value(writer, item, context);
+                if (!skips_loop(writer, item, context)) {
+                    writer.WritePropertyName(key_to_string(key));
+                    write_value(writer, item, context);
+                }
             } catch (...) {
                 if (!handle_write_error(writer, value, key_to_string(key), context)) {
                     throw;
@@ -438,6 +513,14 @@ public:
     }
     void MissingMemberHandling(reflect_json::MissingMemberHandling value) noexcept { missing_member_handling_ = value; }
 
+    /// What happens when a pointer leads back to an object that is being
+    /// written. The default is ReferenceLoopHandling::Error; a member's
+    /// JsonProperty setting wins. Objects a converter writes aren't tracked.
+    [[nodiscard]] reflect_json::ReferenceLoopHandling ReferenceLoopHandling() const noexcept {
+        return reference_loop_handling_;
+    }
+    void ReferenceLoopHandling(reflect_json::ReferenceLoopHandling value) noexcept { reference_loop_handling_ = value; }
+
     /// The function called with errors, or an empty one.
     [[nodiscard]] const std::function<void(ErrorEventArgs&)>& Error() const noexcept { return error_; }
     void Error(std::function<void(ErrorEventArgs&)> value) noexcept { error_ = std::move(value); }
@@ -503,6 +586,8 @@ public:
         detail::error_state errors{error_};
         detail::serialization_context context = this->context(this);
         context.errors = &errors;
+        std::vector<ObjectReference> writing;
+        context.writing = &writing;
         const writer_scope scope(writer, *this);
         const int depth = detail::open_containers(writer);
         try {
@@ -655,6 +740,9 @@ private:
         if (settings.MissingMemberHandling) {
             missing_member_handling_ = *settings.MissingMemberHandling;
         }
+        if (settings.ReferenceLoopHandling) {
+            reference_loop_handling_ = *settings.ReferenceLoopHandling;
+        }
         if (settings.Error) {
             error_ = settings.Error;
         }
@@ -668,11 +756,14 @@ private:
                 .converters = converters_.empty() ? nullptr : &converters_,
                 .null_value_handling = null_value_handling_,
                 .default_value_handling = default_value_handling_,
-                .missing_member_handling = missing_member_handling_};
+                .missing_member_handling = missing_member_handling_,
+                .reference_loop_handling = reference_loop_handling_};
     }
 
     template <typename T>
     [[nodiscard]] T deserialize_value(JsonReader& reader, detail::error_state& errors) const {
+        static_assert(!std::is_pointer_v<T>, "reflect_json: raw pointers can't be deserialized; use a smart pointer "
+                                             "or std::optional");
         const JsonSerializer inner = for_converters();
         detail::serialization_context context = this->context(&inner);
         context.errors = &errors;
@@ -736,6 +827,7 @@ private:
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
+    reflect_json::ReferenceLoopHandling reference_loop_handling_ = reflect_json::ReferenceLoopHandling::Error;
     std::vector<std::shared_ptr<const JsonConverter<>>> converters_;
 };
 

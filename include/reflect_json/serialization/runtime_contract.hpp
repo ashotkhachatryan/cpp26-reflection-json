@@ -12,6 +12,7 @@
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/settings.hpp>
 #include <reflect_json/serialization/type_category.hpp>
+#include <reflect_json/serialization/type_name.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -30,6 +31,12 @@ constexpr bool equals_ignoring_ascii_case(std::string_view a, std::string_view b
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
     return std::ranges::equal(a, b, {}, lower, lower);
 }
+
+/// An object being written, or about to be, and its type's name.
+struct written_reference {
+    ObjectReference object;
+    const char* type_name = "";
+};
 
 /// One JSON property of a class.
 struct runtime_property {
@@ -50,6 +57,7 @@ struct runtime_property {
     setting<NullValueHandling> null_value_handling;
     setting<DefaultValueHandling> default_value_handling;
     setting<ObjectCreationHandling> object_creation_handling;
+    setting<ReferenceLoopHandling> reference_loop_handling;
     /// Where the functions below look, from the start of the object: the
     /// member's own offset when they are shared by every member of its
     /// type, or 0 when they belong to this member and take the object.
@@ -72,6 +80,9 @@ struct runtime_property {
     /// can't be read into.
     void (*set_default)(void* address) = nullptr;
 
+    /// The object a pointer member leads to. Null for members that can't be
+    /// part of a loop.
+    written_reference (*reference)(const void* address) = nullptr;
     /// Whether the object at `object` (not address_in) wants the member
     /// written: its class's ShouldSerialize method. Null if it has none.
     bool (*should_serialize)(const void* object) = nullptr;
@@ -184,6 +195,58 @@ inline void skip_property_value(JsonReader& reader, void*, const runtime_propert
 
 /// Does nothing, for members that can't be set to their default.
 inline void keep_value(void*) {}
+
+/// Whether an M is a pointer to something that can hold the pointer.
+template <typename M>
+consteval bool may_loop() {
+    if constexpr (category_of<M> == type_category::nullable && !is_optional<M>::value) {
+        using V = std::remove_cvref_t<decltype(*std::declval<const M&>())>;
+        constexpr type_category category = category_of<V>;
+        return category == type_category::object || category == type_category::sequence ||
+               category == type_category::map || category == type_category::tuple;
+    } else {
+        return false;
+    }
+}
+
+/// An object's most derived address and type.
+template <typename V>
+ObjectReference reference_to(const V& value) {
+    if constexpr (std::is_polymorphic_v<V>) {
+        return {dynamic_cast<const void*>(std::addressof(value)), &typeid(value)};
+    } else {
+        return {static_cast<const void*>(std::addressof(value)), &typeid(V)};
+    }
+}
+
+/// The object a pointer leads to, if it can be part of a loop.
+template <typename M>
+written_reference pointee(const M& pointer) {
+    if constexpr (may_loop<M>()) {
+        using V = std::remove_cvref_t<decltype(*pointer)>;
+        if (pointer) {
+            return {reference_to<V>(*pointer), type_name<V>};
+        }
+    }
+    return {};
+}
+
+template <typename M>
+written_reference reference_at(const void* address) {
+    return pointee(*static_cast<const M*>(address));
+}
+
+template <typename T, std::size_t I>
+written_reference member_reference(const void* object) {
+    constexpr std::meta::info member = object_contract<T>::members[I];
+    return pointee(static_cast<const T*>(object)->[:member:]);
+}
+
+template <typename T, std::size_t I>
+written_reference accessor_reference(const void* object) {
+    decltype(auto) value = call_getter<T, I>(object);
+    return pointee(value);
+}
 
 /// The value-initialized M: the default of a member without DefaultValue.
 template <typename M>
@@ -465,10 +528,14 @@ runtime_property make_accessor_property() {
     property.null_value_handling = annotation.NullValueHandling.has_value ? annotation.NullValueHandling : item_null;
     property.default_value_handling = annotation.DefaultValueHandling;
     property.object_creation_handling = annotation.ObjectCreationHandling;
+    property.reference_loop_handling = annotation.ReferenceLoopHandling;
     if constexpr (has_getter) {
         property.write = &write_accessor<T, I>;
         property.is_null = &accessor_is_null<T, I>;
         property.equals_default = &accessor_equals_default<T, I>;
+        if constexpr (may_loop<std::remove_cvref_t<decltype(call_getter<T, I>(nullptr))>>()) {
+            property.reference = &accessor_reference<T, I>;
+        }
     }
     property.read = &read_accessor<T, I>;
     property.set_default = &set_accessor_default<T, I>;
@@ -511,12 +578,16 @@ runtime_object_contract make_runtime_contract() {
             annotation.NullValueHandling.has_value ? annotation.NullValueHandling : item_null_value_handling;
         property.default_value_handling = annotation.DefaultValueHandling;
         property.object_creation_handling = annotation.ObjectCreationHandling;
+        property.reference_loop_handling = annotation.ReferenceLoopHandling;
         property.offset = summary.offset;
         if constexpr (summary.shared) {
             using M = std::remove_cv_t<typename[:std::meta::type_of(member):]>;
             property.write = &write_at<M>;
             property.is_null = &is_null_at<M>;
             property.equals_default = &equals_default_at<M>;
+            if constexpr (may_loop<M>()) {
+                property.reference = &reference_at<M>;
+            }
             if constexpr (summary.writable) {
                 property.read = &read_at<M>;
                 property.set_default = &set_default_at<M>;
@@ -529,6 +600,9 @@ runtime_object_contract make_runtime_contract() {
             property.read = &read_member<T, index>;
             property.is_null = &member_is_null<T, index>;
             property.equals_default = &member_equals_default<T, index>;
+            if constexpr (may_loop<std::remove_cvref_t<typename[:std::meta::type_of(member):]>>()) {
+                property.reference = &member_reference<T, index>;
+            }
             property.set_default = &set_member_default<T, index>;
         }
         if constexpr (!conditions<T>.empty()) {

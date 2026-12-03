@@ -15,6 +15,7 @@
 #include <reflect_json/serialization/error_handling.hpp>
 #include <reflect_json/serialization/runtime_contract.hpp>
 #include <reflect_json/serialization/type_category.hpp>
+#include <reflect_json/serialization/type_name.hpp>
 
 #include <algorithm>
 #include <array>
@@ -36,32 +37,6 @@ namespace reflect_json::detail {
 
 template <typename T>
 constexpr bool always_false_reading = false;
-
-/// Replaces every `from` in `text` with `to`.
-consteval std::string replace_all(std::string text, std::string_view from, std::string_view to) {
-    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
-        text.replace(at, from.size(), to);
-    }
-    return text;
-}
-
-/// A type's name as people write it: `std::string` for the standard
-/// library's string, no inline namespaces, no `{anonymous}::`, and `>>`.
-consteval std::string readable_type_name(std::string_view name) {
-    std::string text(name);
-    text = replace_all(text, "std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >",
-                       "std::string");
-    text = replace_all(text, "std::__cxx11::basic_string<char>", "std::string");
-    text = replace_all(text, "std::__cxx11::", "std::");
-    text = replace_all(text, "{anonymous}::", "");
-    text = replace_all(text, " >", ">");
-    return text;
-}
-
-/// The C++ name of T, for error messages.
-template <typename T>
-inline constexpr const char* type_name =
-    std::define_static_string(readable_type_name(std::meta::display_string_of(^^T)));
 
 template <typename T>
 struct enum_like : std::false_type {};
@@ -248,6 +223,8 @@ bool advance_for(JsonReader& reader, const serialization_context& context) {
         return read_skipping_comments(reader);
     } else if (const JsonConverter<>* converter = runtime_converter<T>(context);
                converter != nullptr && converter->CanRead()) {
+        return read_skipping_comments(reader);
+    } else if constexpr (std::is_pointer_v<T> && category == type_category::nullable) {
         return read_skipping_comments(reader);
     } else if constexpr (category == type_category::nullable) {
         return advance_for<typename nullable_value<T>::type>(reader, context);
@@ -1121,9 +1098,14 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
     if constexpr (category == type_category::variant) {
         out = read_variant<T>(reader, context);
         return;
+    } else if constexpr (std::is_pointer_v<T> && category == type_category::nullable) {
+        // Nothing would own the value.
+        if (token != JsonToken::Null && token != JsonToken::Undefined) {
+            throw_serialization_error(reader, std::string("Raw pointers can't be read: '") + type_name<T> + "'.");
+        }
+        out = nullptr;
+        return;
     } else if constexpr (category == type_category::nullable) {
-        static_assert(!std::is_pointer_v<T>, "reflect_json: raw pointers can't be deserialized; use a smart pointer "
-                                             "or std::optional");
         using V = typename nullable_value<T>::type;
         if constexpr (category_of<V> == type_category::token) {
             // Null is a node for JToken, JValue and JRaw, and no node for

@@ -48,6 +48,11 @@ struct JsonSerializerSettings {
     /// MissingMemberHandling::Ignore. A class's JsonObject setting wins.
     std::optional<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
 
+    /// What happens when a pointer leads back to an object that is being
+    /// written. Unset means ReferenceLoopHandling::Error. A member's
+    /// JsonProperty setting wins.
+    std::optional<reflect_json::ReferenceLoopHandling> ReferenceLoopHandling = {};
+
     /// What numbers with a decimal point or an exponent are read as where
     /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
     std::optional<reflect_json::FloatParseHandling> FloatParseHandling = {};
@@ -96,6 +101,9 @@ struct serialization_context {
     reflect_json::NullValueHandling null_value_handling = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling = reflect_json::MissingMemberHandling::Ignore;
+    reflect_json::ReferenceLoopHandling reference_loop_handling = reflect_json::ReferenceLoopHandling::Error;
+    /// The objects being written, outermost first. Null if not tracked.
+    std::vector<ObjectReference>* writing = nullptr;
     /// The call's error handling. Null if errors are only thrown.
     error_state* errors = nullptr;
 };
