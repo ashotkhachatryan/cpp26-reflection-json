@@ -312,14 +312,14 @@ bool JsonTextReader::parse_value() {
             return true;
         case '{':
             if (read_type_ != read_type::read && read_type_ != read_type::as_bytes) {
-                throw_unexpected_character_in_typed_read();
+                throw_unexpected_start_in_typed_read(JsonToken::StartObject);
             }
             ++pos_;
             SetToken(JsonToken::StartObject);
             return true;
         case '[':
             if (read_type_ != read_type::read && read_type_ != read_type::as_bytes) {
-                throw_unexpected_character_in_typed_read();
+                throw_unexpected_start_in_typed_read(JsonToken::StartArray);
             }
             ++pos_;
             SetToken(JsonToken::StartArray);
@@ -1099,6 +1099,16 @@ void JsonTextReader::throw_unexpected_character_in_typed_read() {
     (void)ensure(4); // the longest UTF-8 sequence
     pos_ += check_utf8(text_, pos_).length;
     throw_unexpected_character(at);
+}
+
+void JsonTextReader::throw_unexpected_start_in_typed_read(JsonToken token) {
+    // The start becomes the current token, so that the caller can skip the
+    // whole container and go on after the error.
+    const std::size_t at = pos_++;
+    const JsonReaderException error = CreateException(
+        std::format("Unexpected character encountered while parsing value: {}.", character_at(at)));
+    SetToken(token);
+    throw error;
 }
 
 void JsonTextReader::throw_unexpected_end() const {

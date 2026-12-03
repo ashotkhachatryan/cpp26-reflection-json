@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <meta>
 #include <optional>
 #include <ranges>
@@ -21,7 +22,9 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace reflect_json {
@@ -386,14 +389,18 @@ public:
     }
     void MissingMemberHandling(reflect_json::MissingMemberHandling value) noexcept { missing_member_handling_ = value; }
 
-    /// Whether Deserialize throws if anything but comments follows the
-    /// value. The default is false.
+    /// The function called with errors, or an empty one.
+    [[nodiscard]] const std::function<void(ErrorEventArgs&)>& Error() const noexcept { return error_; }
+    void Error(std::function<void(ErrorEventArgs&)> value) noexcept { error_ = std::move(value); }
+
     /// The converters for the types they convert, checked in order.
     [[nodiscard]] std::vector<std::shared_ptr<const JsonConverter<>>>& Converters() noexcept { return converters_; }
     [[nodiscard]] const std::vector<std::shared_ptr<const JsonConverter<>>>& Converters() const noexcept {
         return converters_;
     }
 
+    /// Whether Deserialize throws if anything but comments follows the
+    /// value. The default is false.
     [[nodiscard]] bool CheckAdditionalContent() const noexcept { return check_additional_content_.value_or(false); }
     void CheckAdditionalContent(bool value) noexcept { check_additional_content_ = value; }
 
@@ -406,11 +413,21 @@ public:
     template <typename T>
     [[nodiscard]] T Deserialize(JsonReader& reader) const {
         const reader_scope scope(reader, *this);
-        T result = deserialize_value<T>(reader);
-        if (CheckAdditionalContent()) {
-            detail::check_additional_content(reader);
+        detail::error_state errors{error_};
+        try {
+            T result = deserialize_value<T>(reader, errors);
+            if (CheckAdditionalContent()) {
+                detail::check_additional_content(reader);
+            }
+            return result;
+        } catch (...) {
+            if constexpr (std::is_default_constructible_v<T>) {
+                if (handle_top_error(errors, [&] { return reader.Path(); })) {
+                    return T{};
+                }
+            }
+            throw;
         }
-        return result;
     }
 
     /// Reads the JSON object or array at the reader into an existing
@@ -421,7 +438,14 @@ public:
     template <typename T>
     void Populate(JsonReader& reader, T& target) const {
         const reader_scope scope(reader, *this);
-        populate_value(reader, target);
+        detail::error_state errors{error_};
+        try {
+            populate_value(reader, target, errors);
+        } catch (...) {
+            if (!handle_top_error(errors, [&] { return reader.Path(); })) {
+                throw;
+            }
+        }
     }
 
     /// Writes `value` to `writer`.
@@ -434,6 +458,12 @@ public:
 
 private:
     friend class JsonConvert;
+
+    /// Tells the callback about an error that has left every object.
+    template <typename GetPath>
+    static bool handle_top_error(detail::error_state& errors, GetPath get_path) {
+        return detail::handle_error(&errors, nullptr, typeid(void), nullptr, std::monostate(), get_path);
+    }
 
     /// Gives the reader the serializer's settings that are set, for one call.
     class reader_scope {
@@ -566,6 +596,9 @@ private:
         if (settings.MissingMemberHandling) {
             missing_member_handling_ = *settings.MissingMemberHandling;
         }
+        if (settings.Error) {
+            error_ = settings.Error;
+        }
         converters_.insert(converters_.begin(), settings.Converters.begin(), settings.Converters.end());
     }
 
@@ -580,9 +613,10 @@ private:
     }
 
     template <typename T>
-    [[nodiscard]] T deserialize_value(JsonReader& reader) const {
+    [[nodiscard]] T deserialize_value(JsonReader& reader, detail::error_state& errors) const {
         const JsonSerializer inner = for_converters();
-        const detail::serialization_context context = this->context(&inner);
+        detail::serialization_context context = this->context(&inner);
+        context.errors = &errors;
         if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader, context)) {
             if constexpr (category_of<T> == type_category::nullable) {
                 return T{};
@@ -595,9 +629,10 @@ private:
     }
 
     template <typename T>
-    void populate_value(JsonReader& reader, T& target) const {
+    void populate_value(JsonReader& reader, T& target, detail::error_state& errors) const {
         const JsonSerializer inner = for_converters();
-        const detail::serialization_context context = this->context(&inner);
+        detail::serialization_context context = this->context(&inner);
+        context.errors = &errors;
         while (reader.TokenType() == JsonToken::None || reader.TokenType() == JsonToken::Comment) {
             if (!reader.Read()) {
                 detail::throw_serialization_error(reader, "No JSON content found.");
@@ -637,6 +672,7 @@ private:
     std::optional<reflect_json::DateFormatHandling> date_format_handling_;
     std::optional<std::string> date_format_string_;
     std::optional<reflect_json::DateTimeZoneHandling> date_time_zone_handling_;
+    std::function<void(ErrorEventArgs&)> error_;
     bool strict_mode_ = false;
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;

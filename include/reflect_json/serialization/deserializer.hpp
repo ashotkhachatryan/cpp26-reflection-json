@@ -12,6 +12,7 @@
 #include <reflect_json/serialization/callbacks.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/enum_names.hpp>
+#include <reflect_json/serialization/error_handling.hpp>
 #include <reflect_json/serialization/runtime_contract.hpp>
 #include <reflect_json/serialization/type_category.hpp>
 
@@ -567,6 +568,39 @@ void read_member(JsonReader& reader, void* object, const runtime_property& prope
     }
 }
 
+/// handle_error() for an error while reading into `object`.
+template <typename T, typename Member>
+bool handle_read_error(const JsonReader& reader, T* object, Member&& member, const serialization_context& context) {
+    on_error_function on_error = nullptr;
+    if constexpr (category_of<T> == type_category::object) {
+        on_error = on_error_of<T>;
+    }
+    return handle_error(context.errors, object, typeid(T), on_error, std::forward<Member>(member),
+                        [&] { return reader.Path(); });
+}
+
+/// Moves past a value that failed, to the end of what is nested deeper
+/// than `depth`.
+inline void skip_failed_value(JsonReader& reader, int depth) {
+    reader.Skip();
+    while (reader.Depth() > depth && reader.Read()) {
+    }
+}
+
+/// Throws because the JSON ended inside `object`, unless the error is
+/// handled; what was read is then kept.
+template <typename T>
+void end_unexpectedly(const JsonReader& reader, T& object, const char* message,
+                      const serialization_context& context) {
+    try {
+        throw_serialization_error(reader, message);
+    } catch (...) {
+        if (!handle_read_error(reader, &object, std::monostate(), context)) {
+            throw;
+        }
+    }
+}
+
 /// What the JSON had for a property of an object being read.
 enum class presence : unsigned char { none, null, value };
 
@@ -664,6 +698,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         }
         throw_conversion_error<T>(reader);
     }
+    const int depth = reader.Depth() + 1;
     call_callbacks<OnDeserializing>(out);
     const runtime_object_contract& contract = runtime_contract_of<T>();
     const auto& properties = contract.properties();
@@ -677,33 +712,51 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
     while (read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
             for (std::size_t i = 0; i < presences.size(); ++i) {
-                end_property(reader, out, properties[i], presences[i], context);
+                try {
+                    end_property(reader, out, properties[i], presences[i], context);
+                } catch (...) {
+                    if (!handle_read_error(reader, &out, properties[i].property_name, context)) {
+                        throw;
+                    }
+                }
             }
             call_callbacks<OnDeserialized>(out);
             return;
         }
         const auto& name = std::get<std::string>(reader.Value());
-        if (const runtime_property* property = contract.find(name)) {
-            property->read(reader, property->address_in(&out), *property, context);
-            if (property->set_is_specified != nullptr) {
-                property->set_is_specified(&out);
+        const runtime_property* const property = contract.find(name);
+        std::string other_name; // of a property without a member
+        try {
+            if (property != nullptr) {
+                property->read(reader, property->address_in(&out), *property, context);
+                if (property->set_is_specified != nullptr) {
+                    property->set_is_specified(&out);
+                }
+                if (track_presence) {
+                    const JsonToken token = reader.TokenType();
+                    presences[static_cast<std::size_t>(property - properties.data())] =
+                        token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
+                }
+            } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
+                other_name = name;
+                throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
+                                                      type_name<T> + "'");
+            } else if (contract.read_extension_data != nullptr) {
+                other_name = name;
+                contract.read_extension_data(reader, &out, other_name, context);
+            } else {
+                // Properties without a member are skipped.
+                reader.Skip();
             }
-            if (track_presence) {
-                const JsonToken token = reader.TokenType();
-                presences[static_cast<std::size_t>(property - properties.data())] =
-                    token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
+        } catch (...) {
+            if (!handle_read_error(reader, &out, property != nullptr ? property->property_name : other_name,
+                                   context)) {
+                throw;
             }
-        } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
-            throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
-                                                  type_name<T> + "'");
-        } else if (contract.read_extension_data != nullptr) {
-            contract.read_extension_data(reader, &out, std::string(name), context);
-        } else {
-            // Properties without a member are skipped.
-            reader.Skip();
+            skip_failed_value(reader, depth);
         }
     }
-    throw_serialization_error(reader, "Unexpected end when deserializing object.");
+    end_unexpectedly(reader, out, "Unexpected end when deserializing object.", context);
 }
 
 [[noreturn]] inline void throw_needs_array(const JsonReader& reader, const char* type) {
@@ -745,23 +798,40 @@ void read_sequence(JsonReader& reader, T& out, const serialization_context& cont
         throw_conversion_error<T>(reader);
     }
     using E = element_type_t<T>;
+    const int depth = reader.Depth() + 1;
     std::size_t count = 0;
+    bool ended = false;
+    std::optional<std::string> last_error_path;
     while (true) {
-        if (!Items::template advance<E>(reader, context)) {
-            throw_serialization_error(reader, "Unexpected end when deserializing array.");
-        }
-        if (reader.TokenType() == JsonToken::EndArray) {
-            break;
-        }
-        if constexpr (fixed_size_sequence<T>) {
-            if (count == std::size(out)) {
-                throw_serialization_error(reader, "Too many values in a JSON array for type '" +
-                                                      std::string(type_name<T>) + "', which holds " +
-                                                      std::to_string(std::size(out)) + ".");
+        try {
+            if (!Items::template advance<E>(reader, context)) {
+                ended = true;
+            } else if (reader.TokenType() == JsonToken::EndArray) {
+                break;
+            } else if constexpr (fixed_size_sequence<T>) {
+                if (count >= std::size(out)) {
+                    throw_serialization_error(reader, "Too many values in a JSON array for type '" +
+                                                          std::string(type_name<T>) + "', which holds " +
+                                                          std::to_string(std::size(out)) + ".");
+                }
+                Items::read_into(reader, out[count], context);
+            } else {
+                append_element(out, Items::template create<E>(reader, context));
             }
-            Items::read_into(reader, out[count], context);
-        } else {
-            append_element(out, Items::template create<E>(reader, context));
+        } catch (...) {
+            if (!handle_read_error(reader, &out, count, context)) {
+                throw;
+            }
+            skip_failed_value(reader, depth);
+            std::string path = reader.Path();
+            if (last_error_path == path) {
+                throw_serialization_error(reader, "Infinite loop detected from error handling.");
+            }
+            last_error_path = std::move(path);
+        }
+        if (ended) {
+            end_unexpectedly(reader, out, "Unexpected end when deserializing array.", context);
+            return;
         }
         ++count;
     }
@@ -823,27 +893,35 @@ void read_map(JsonReader& reader, T& out, const serialization_context& context) 
     }
     using K = std::remove_cv_t<typename T::key_type>;
     using V = typename T::mapped_type;
+    const int depth = reader.Depth() + 1;
     while (read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
             return;
         }
-        const auto& name = std::get<std::string>(reader.Value());
-        const auto key = key_from_string<K>(name);
-        if (!key) {
-            throw_serialization_error(reader, "Could not convert string '" + name + "' to dictionary key type '" +
-                                                  type_name<K> + "'.");
-        }
-        if (!Items::template advance<V>(reader, context)) {
-            throw_serialization_error(reader, "Unexpected end when deserializing value.");
-        }
-        V value = Items::template create<V>(reader, context);
-        if constexpr (requires { out.insert_or_assign(*key, std::move(value)); }) {
-            out.insert_or_assign(*key, std::move(value));
-        } else {
-            out.emplace(*key, std::move(value));
+        const std::string name = std::get<std::string>(reader.Value());
+        try {
+            const auto key = key_from_string<K>(name);
+            if (!key) {
+                throw_serialization_error(reader, "Could not convert string '" + name + "' to dictionary key type '" +
+                                                      type_name<K> + "'.");
+            }
+            if (!Items::template advance<V>(reader, context)) {
+                throw_serialization_error(reader, "Unexpected end when deserializing value.");
+            }
+            V value = Items::template create<V>(reader, context);
+            if constexpr (requires { out.insert_or_assign(*key, std::move(value)); }) {
+                out.insert_or_assign(*key, std::move(value));
+            } else {
+                out.emplace(*key, std::move(value));
+            }
+        } catch (...) {
+            if (!handle_read_error(reader, &out, name, context)) {
+                throw;
+            }
+            skip_failed_value(reader, depth);
         }
     }
-    throw_serialization_error(reader, "Unexpected end when deserializing object.");
+    end_unexpectedly(reader, out, "Unexpected end when deserializing object.", context);
 }
 
 template <typename T, std::size_t I>

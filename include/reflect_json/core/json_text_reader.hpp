@@ -203,6 +203,7 @@ private:
     [[nodiscard]] std::string character_at(std::size_t pos) const;
     [[noreturn]] void throw_unexpected_character(std::size_t pos) const;
     [[noreturn]] void throw_unexpected_character_in_typed_read();
+    [[noreturn]] void throw_unexpected_start_in_typed_read(JsonToken token);
     [[noreturn]] void throw_unexpected_end() const;
 
     // When reading a stream, the text taken so far is kept in `buffer_` and

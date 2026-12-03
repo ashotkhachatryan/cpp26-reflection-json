@@ -280,47 +280,55 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     // And the properties for the extension data, with their names.
     std::vector<std::pair<std::string, std::string>> extension;
     bool ended = false;
+    const int depth = reader.Depth() + 1;
+    T* const none = nullptr; // there is no object until it is constructed
     while (read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
             ended = true;
             break;
         }
-        const auto& name = std::get<std::string>(reader.Value());
-        if (const std::size_t parameter = find_parameter<T>(name); parameter != no_member) {
-            parameter_readers<T>[parameter](reader, values, context);
-            argument_count = std::max(argument_count, parameter + 1);
-            if (parameter_property[parameter] != no_member) {
+        const std::string name = std::get<std::string>(reader.Value());
+        try {
+            if (const std::size_t parameter = find_parameter<T>(name); parameter != no_member) {
+                parameter_readers<T>[parameter](reader, values, context);
+                argument_count = std::max(argument_count, parameter + 1);
+                if (parameter_property[parameter] != no_member) {
+                    const JsonToken token = reader.TokenType();
+                    presences[parameter_property[parameter]] =
+                        token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
+                }
+            } else if (const runtime_property* property = contract.find(name)) {
+                if (!reader.Read()) {
+                    throw_serialization_error(reader, "Unexpected end when deserializing object.");
+                }
                 const JsonToken token = reader.TokenType();
-                presences[parameter_property[parameter]] =
+                presences[static_cast<std::size_t>(property - properties.data())] =
                     token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
+                std::string text;
+                JsonTextWriter writer(text);
+                writer.WriteToken(reader);
+                writer.Close();
+                later.emplace_back(property, std::move(text));
+            } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
+                throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
+                                                      type_name<T> + "'");
+            } else if (contract.read_extension_data != nullptr) {
+                if (!reader.Read()) {
+                    throw_serialization_error(reader, "Unexpected end when deserializing object.");
+                }
+                std::string text;
+                JsonTextWriter writer(text);
+                writer.WriteToken(reader);
+                writer.Close();
+                extension.emplace_back(name, std::move(text));
+            } else {
+                reader.Skip();
             }
-        } else if (const runtime_property* property = contract.find(name)) {
-            if (!reader.Read()) {
-                break;
+        } catch (...) {
+            if (!handle_read_error(reader, none, name, context)) {
+                throw;
             }
-            const JsonToken token = reader.TokenType();
-            presences[static_cast<std::size_t>(property - properties.data())] =
-                token == JsonToken::Null || token == JsonToken::Undefined ? presence::null : presence::value;
-            std::string text;
-            JsonTextWriter writer(text);
-            writer.WriteToken(reader);
-            writer.Close();
-            later.emplace_back(property, std::move(text));
-        } else if (contract.resolved_missing_member_handling(context) == MissingMemberHandling::Error) {
-            throw_serialization_error(reader, "Could not find member '" + name + "' on object of type '" +
-                                                  type_name<T> + "'");
-        } else if (contract.read_extension_data != nullptr) {
-            std::string extension_name = name;
-            if (!reader.Read()) {
-                break;
-            }
-            std::string text;
-            JsonTextWriter writer(text);
-            writer.WriteToken(reader);
-            writer.Close();
-            extension.emplace_back(std::move(extension_name), std::move(text));
-        } else {
-            reader.Skip();
+            skip_failed_value(reader, depth);
         }
     }
     if (!ended) {
@@ -332,14 +340,32 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     call_callbacks<OnDeserializing>(result);
     for (const auto& [property, text] : later) {
         JsonTextReader value_reader(text);
-        property->read(value_reader, property->address_in(&result), *property, context);
+        try {
+            property->read(value_reader, property->address_in(&result), *property, context);
+        } catch (...) {
+            if (!handle_read_error(value_reader, &result, property->property_name, context)) {
+                throw;
+            }
+        }
     }
     for (const auto& [name, text] : extension) {
         JsonTextReader value_reader(text);
-        contract.read_extension_data(value_reader, &result, name, context);
+        try {
+            contract.read_extension_data(value_reader, &result, name, context);
+        } catch (...) {
+            if (!handle_read_error(value_reader, &result, name, context)) {
+                throw;
+            }
+        }
     }
     for (std::size_t i = 0; i < properties.size(); ++i) {
-        end_property(reader, result, properties[i], presences[i], context, !set_by_parameter[i]);
+        try {
+            end_property(reader, result, properties[i], presences[i], context, !set_by_parameter[i]);
+        } catch (...) {
+            if (!handle_read_error(reader, &result, properties[i].property_name, context)) {
+                throw;
+            }
+        }
         if (properties[i].set_is_specified != nullptr && presences[i] != presence::none) {
             properties[i].set_is_specified(&result);
         }

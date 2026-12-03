@@ -50,6 +50,7 @@ add_executable(reflect_json_tests
   serialization/decimal_test.cpp
   serialization/dom_test.cpp
   serialization/extension_data_test.cpp
+  serialization/read_errors_test.cpp
   serialization/strict_mode_test.cpp
   serialization/contract_test.cpp
   serialization/converter_test.cpp
@@ -137,6 +138,10 @@ add_compile_fail_test(accessor_getter_not_const compile_fail/accessor_getter_not
   "can't be a JsonGetter")
 add_compile_fail_test(accessor_name_clash compile_fail/accessor_name_clash.cpp
   "is used twice in")
+add_compile_fail_test(on_error_parameter compile_fail/on_error_parameter.cpp
+  "reflect_json: the callback .* must take an ErrorContext&")
+add_compile_fail_test(on_error_static compile_fail/on_error_static.cpp
+  "reflect_json: the callback .* can't be static")
 
 if(TARGET reflect_json_example)
   # The example must run and reach its last line.

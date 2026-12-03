@@ -1,6 +1,7 @@
 // Methods called before and after a class is written or read.
 #pragma once
 
+#include <reflect_json/serialization/error_handling.hpp>
 #include <reflect_json/serialization/annotations.hpp>
 
 #include <cstddef>
@@ -30,6 +31,12 @@ struct OnDeserializing {};
 /// Marks a method called after its object's members are read; see
 /// OnDeserializing.
 struct OnDeserialized {};
+
+/// Marks a method called with an error in its object, or in one inside it:
+/// `void f(ErrorContext& error)`. Setting `error.Handled` skips the value
+/// that failed. The method may be private, and a base class's methods are
+/// called first. One that isn't const is called only when reading.
+struct OnError {};
 
 namespace detail {
 
@@ -97,6 +104,53 @@ void call_callback(T& object) {
     constexpr auto method = &[:Method:];
     (object.*method)();
 }
+
+/// Why a method can't be an OnError method, or an empty string.
+consteval const char* on_error_error(std::meta::info method) {
+    const char* problem = nullptr;
+    if (std::meta::is_static_member(method)) {
+        problem = "can't be static";
+    } else if (std::meta::is_virtual(method)) {
+        problem = "can't be virtual";
+    } else if (std::meta::parameters_of(method).size() != 1 ||
+               std::meta::type_of(std::meta::parameters_of(method)[0]) != ^^ErrorContext&) {
+        problem = "must take an ErrorContext&";
+    } else if (std::meta::return_type_of(method) != ^^void) {
+        problem = "must return void";
+    } else {
+        return std::define_static_string(std::string_view());
+    }
+    return std::define_static_string("reflect_json: the callback '" +
+                                     std::string(std::meta::display_string_of(method)) + "' " + problem);
+}
+
+template <std::meta::info Method, typename T>
+void call_on_error(T& object, ErrorContext& error) {
+    static_assert(on_error_error(Method)[0] == '\0', std::string_view(on_error_error(Method)));
+    if constexpr (!std::is_const_v<T> || std::meta::is_const(Method)) {
+        constexpr auto method = &[:Method:];
+        (object.*method)(error);
+    }
+}
+
+/// Calls the OnError methods of the T (which may be const) at `object`.
+template <typename T>
+void call_all_on_error(void* object, ErrorContext& error) {
+    using C = std::remove_const_t<T>;
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+        (call_on_error<callbacks<C, OnError>[I]>(*static_cast<T*>(object), error), ...);
+    }(std::make_index_sequence<callbacks<C, OnError>.size()>());
+}
+
+/// The function that calls T's OnError methods, or null if it has none.
+template <typename T>
+inline constexpr on_error_function on_error_of = [] -> on_error_function {
+    if constexpr (callbacks<std::remove_const_t<T>, OnError>.empty()) {
+        return nullptr;
+    } else {
+        return &call_all_on_error<T>;
+    }
+}();
 
 /// Calls the methods of `object` with annotation A.
 template <typename A, typename T>

@@ -3,6 +3,7 @@
 
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
+#include <reflect_json/serialization/error_handling.hpp>
 #include <reflect_json/serialization/setting.hpp>
 #include <reflect_json/serialization/json_converter.hpp>
 #include <reflect_json/serialization/setting_enums.hpp>
@@ -71,6 +72,10 @@ struct JsonSerializerSettings {
     /// Used by JsonConvert, which creates the reader.
     std::optional<bool> StrictMode = {};
 
+    /// Called with errors. An error it marks as handled is passed over: the
+    /// value that failed is skipped. Unset means errors are thrown.
+    std::function<void(ErrorEventArgs&)> Error = {};
+
     /// Converters for the types they convert (see JsonConverter::CanConvert),
     /// checked in order. A member's or a type's own converter wins. These
     /// come before the converters in DefaultSettings().
@@ -91,6 +96,8 @@ struct serialization_context {
     reflect_json::NullValueHandling null_value_handling = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling = reflect_json::MissingMemberHandling::Ignore;
+    /// The call's error handling. Null if errors are only thrown.
+    error_state* errors = nullptr;
 };
 
 
