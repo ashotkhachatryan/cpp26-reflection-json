@@ -1,6 +1,7 @@
 add_executable(reflect_json_tests
   smoke_test.cpp
   core/big_integer_test.cpp
+  core/decimal_test.cpp
   core/exceptions_test.cpp
   core/json_position_test.cpp
   core/json_reader_skip_test.cpp

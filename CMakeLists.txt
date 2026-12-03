@@ -21,6 +21,7 @@ endif()
 # not include <meta>, so it builds fast and with other compilers (D3, D10).
 add_library(reflect_json_core
   src/big_integer.cpp
+  src/decimal.cpp
   src/exceptions.cpp
   src/json_position.cpp
   src/json_reader.cpp
