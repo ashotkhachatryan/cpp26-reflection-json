@@ -173,7 +173,6 @@ private:
     Base base_{};
 };
 
-
 /// A node of a JSON document: an object, array, property or value.
 ///
 /// Nodes in a document are owned by their parent and have exactly one.
@@ -470,16 +469,21 @@ protected:
     JContainer(const JContainer& other);
     /// Takes the children, which then name this container as their parent.
     JContainer(JContainer&& other) noexcept;
+    /// Assigning copies, or takes, the other's children. The two may be in
+    /// the same tree: one that holds the other is copied.
     JContainer& operator=(const JContainer& other);
-    JContainer& operator=(JContainer&& other) noexcept;
+    JContainer& operator=(JContainer&& other);
 
     /// The child to insert for `item`: `item` itself if it has no parent,
     /// otherwise a copy.
-    [[nodiscard]] static std::unique_ptr<JToken> take(std::unique_ptr<JToken> item);
-    [[nodiscard]] static std::unique_ptr<JToken> take(const JToken& item) { return item.clone(); }
-    [[nodiscard]] static std::unique_ptr<JToken> take(JToken&& item) {
-        return item.parent_ == nullptr ? item.move_out() : item.clone();
+    [[nodiscard]] std::unique_ptr<JToken> take(std::unique_ptr<JToken> item) const;
+    [[nodiscard]] std::unique_ptr<JToken> take(const JToken& item) const { return item.clone(); }
+    [[nodiscard]] std::unique_ptr<JToken> take(JToken&& item) const {
+        return item.parent_ == nullptr && !is_inside(item) ? item.move_out() : item.clone();
     }
+
+    /// Whether this is `ancestor`, or somewhere below it.
+    [[nodiscard]] bool is_inside(const JToken& ancestor) const noexcept;
 
     /// Inserts a child at `index`, after checking it may go there.
     void insert_child(std::size_t index, std::unique_ptr<JToken> item);
@@ -518,9 +522,12 @@ public:
     JProperty(std::string name, V&& value) : JProperty(std::move(name), JValue(std::forward<V>(value))) {}
 
     JProperty(const JProperty& other) = default;
-    JProperty(JProperty&& other) noexcept = default;
-    JProperty& operator=(const JProperty& other) = default;
-    JProperty& operator=(JProperty&& other) noexcept = default;
+    /// Takes the value; `other` keeps its name, with a null value.
+    JProperty(JProperty&& other);
+    /// Assigning takes the other's name too. Throws std::invalid_argument
+    /// if the object this is in has another property with that name.
+    JProperty& operator=(const JProperty& other);
+    JProperty& operator=(JProperty&& other);
     ~JProperty() override = default;
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Property; }
@@ -564,7 +571,7 @@ public:
     JArray(const JArray& other) = default;
     JArray(JArray&& other) noexcept = default;
     JArray& operator=(const JArray& other) = default;
-    JArray& operator=(JArray&& other) noexcept = default;
+    JArray& operator=(JArray&& other) = default;
     ~JArray() override = default;
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Array; }
@@ -605,7 +612,7 @@ public:
     JObject(const JObject& other);
     JObject(JObject&& other) noexcept;
     JObject& operator=(const JObject& other);
-    JObject& operator=(JObject&& other) noexcept;
+    JObject& operator=(JObject&& other);
     ~JObject() override = default;
 
     [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Object; }
@@ -622,7 +629,9 @@ public:
     void Add(const JProperty& property) { add_property(take(property)); }
     void Add(JProperty&& property) { add_property(take(std::move(property))); }
     void Add(std::string name, const JToken& value) { Add(JProperty(std::move(name), value)); }
-    void Add(std::string name, JToken&& value) { Add(JProperty(std::move(name), std::move(value))); }
+    void Add(std::string name, JToken&& value) {
+        add_property(std::make_unique<JProperty>(std::move(name), take(std::move(value))));
+    }
     template <json_value_source V>
     void Add(std::string name, V&& value) {
         Add(JProperty(std::move(name), JValue(std::forward<V>(value))));
@@ -662,6 +671,13 @@ private:
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JObject"; }
 
     friend class detail::token_loader;
+
+    friend class JProperty;
+
+    /// Checks that `property` may be given a name.
+    void check_rename(const JProperty& property, const std::string& name) const;
+    /// Gives `property` a name that check_rename accepts.
+    void rename(JProperty& property, std::string name);
 
     /// Puts `property` in the place of the property at `index`.
     void replace_property(std::size_t index, std::unique_ptr<JToken> property);

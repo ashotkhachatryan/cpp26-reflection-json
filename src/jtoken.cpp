@@ -276,13 +276,23 @@ JContainer& JContainer::operator=(const JContainer& other) {
     return *this;
 }
 
-JContainer& JContainer::operator=(JContainer&& other) noexcept {
-    if (this != &other) {
-        children_ = std::move(other.children_);
-        other.children_.clear();
-        adopt_all();
+JContainer& JContainer::operator=(JContainer&& other) {
+    if (is_inside(other) || other.is_inside(*this)) {
+        return *this = std::as_const(other);
     }
+    children_ = std::move(other.children_);
+    other.children_.clear();
+    adopt_all();
     return *this;
+}
+
+bool JContainer::is_inside(const JToken& ancestor) const noexcept {
+    for (const JToken* token = this; token != nullptr; token = token->parent_) {
+        if (token == &ancestor) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void JContainer::adopt_all() noexcept {
@@ -291,11 +301,11 @@ void JContainer::adopt_all() noexcept {
     }
 }
 
-std::unique_ptr<JToken> JContainer::take(std::unique_ptr<JToken> item) {
+std::unique_ptr<JToken> JContainer::take(std::unique_ptr<JToken> item) const {
     if (item == nullptr) {
         throw std::invalid_argument("Can not add a null token.");
     }
-    if (item->parent_ != nullptr) {
+    if (item->parent_ != nullptr || is_inside(*item)) {
         return item->clone();
     }
     return item;
@@ -337,6 +347,43 @@ JProperty::JProperty(std::string name, std::unique_ptr<JToken> value) : name_(st
     insert_child(0, take(std::move(value)));
 }
 
+JProperty::JProperty(JProperty&& other) : JContainer(std::move(other)), name_(other.name_) {
+    other.insert_child(0, std::make_unique<JValue>());
+}
+
+JProperty& JProperty::operator=(const JProperty& other) {
+    if (this != &other) {
+        std::string name = other.name_;
+        auto* object = static_cast<JObject*>(Parent());
+        if (object != nullptr) {
+            object->check_rename(*this, name);
+        }
+        JContainer::operator=(other);
+        if (object != nullptr) {
+            object->rename(*this, std::move(name));
+        } else {
+            name_ = std::move(name);
+        }
+    }
+    return *this;
+}
+
+JProperty& JProperty::operator=(JProperty&& other) {
+    if (is_inside(other) || other.is_inside(*this)) {
+        return *this = std::as_const(other);
+    }
+    auto* object = static_cast<JObject*>(Parent());
+    if (object != nullptr) {
+        object->check_rename(*this, other.name_);
+        object->rename(*this, other.name_);
+    } else {
+        name_ = other.name_;
+    }
+    JContainer::operator=(std::move(other));
+    other.insert_child(0, std::make_unique<JValue>());
+    return *this;
+}
+
 void JProperty::validate(const JToken& item) const {
     if (item.Type() == JTokenType::Property) {
         throw std::invalid_argument("Can not add JProperty to JProperty.");
@@ -359,13 +406,28 @@ JObject& JObject::operator=(const JObject& other) {
     return *this;
 }
 
-JObject& JObject::operator=(JObject&& other) noexcept {
-    if (this != &other) {
-        JContainer::operator=(std::move(other));
-        index_ = std::move(other.index_);
-        other.index_.clear();
+JObject& JObject::operator=(JObject&& other) {
+    if (is_inside(other) || other.is_inside(*this)) {
+        return *this = std::as_const(other);
     }
+    JContainer::operator=(std::move(other));
+    index_ = std::move(other.index_);
+    other.index_.clear();
     return *this;
+}
+
+void JObject::check_rename(const JProperty& property, const std::string& name) const {
+    const auto found = index_.find(name);
+    if (found != index_.end() && found->second != &property) {
+        throw std::invalid_argument("Can not add property " + name +
+                                    " to JObject. Property with the same name already exists on object.");
+    }
+}
+
+void JObject::rename(JProperty& property, std::string name) {
+    index_.erase(property.name_);
+    property.name_ = std::move(name);
+    index_.emplace(property.name_, &property);
 }
 
 void JObject::rebuild_index() {
