@@ -81,6 +81,7 @@ struct JsonLoadSettings {
 class JContainer;
 class JToken;
 class JValue;
+class JsonSerializer;
 
 namespace detail {
 class token_loader;
@@ -338,6 +339,21 @@ public:
     /// JsonReaderException.
     [[nodiscard]] static std::unique_ptr<JToken> Parse(std::string_view json, const JsonLoadSettings& settings = {});
 
+    /// Serializes `value` to a tree, with the default settings or with
+    /// `serializer`. Include json_convert.hpp to use it.
+    template <typename T>
+    [[nodiscard]] static std::unique_ptr<JToken> FromObject(const T& value);
+    template <typename T>
+    [[nodiscard]] static std::unique_ptr<JToken> FromObject(const T& value, const JsonSerializer& serializer);
+
+    /// Deserializes the tree (a property's value, for a property) into a T,
+    /// with the default settings or with `serializer`. Include
+    /// json_convert.hpp to use it.
+    template <typename T>
+    [[nodiscard]] T ToObject() const;
+    template <typename T>
+    [[nodiscard]] T ToObject(const JsonSerializer& serializer) const;
+
     /// Writes the node, and everything below it, to `writer`.
     virtual void WriteTo(JsonWriter& writer) const = 0;
 
@@ -464,6 +480,8 @@ private:
 /// Raw JSON, written as it is.
 class JRaw : public JValue {
 public:
+    /// `null`.
+    JRaw() : JRaw("null") {}
     explicit JRaw(std::string rawJson) : JValue(JTokenType::Raw, std::move(rawJson)) {}
 };
 
@@ -661,6 +679,12 @@ public:
     [[nodiscard]] static JArray Load(JsonReader& reader, const JsonLoadSettings& settings = {});
     /// Parses JSON text holding an array.
     [[nodiscard]] static JArray Parse(std::string_view json, const JsonLoadSettings& settings = {});
+    /// Serializes `value` to an array. Throws std::invalid_argument if it
+    /// is written as something else.
+    template <typename T>
+    [[nodiscard]] static JArray FromObject(const T& value);
+    template <typename T>
+    [[nodiscard]] static JArray FromObject(const T& value, const JsonSerializer& serializer);
 
     using JToken::operator[];
 
@@ -723,6 +747,12 @@ public:
     [[nodiscard]] static JObject Load(JsonReader& reader, const JsonLoadSettings& settings = {});
     /// Parses JSON text holding an object.
     [[nodiscard]] static JObject Parse(std::string_view json, const JsonLoadSettings& settings = {});
+    /// Serializes `value` to an object. Throws std::invalid_argument if it
+    /// is written as something else.
+    template <typename T>
+    [[nodiscard]] static JObject FromObject(const T& value);
+    template <typename T>
+    [[nodiscard]] static JObject FromObject(const T& value, const JsonSerializer& serializer);
 
     using JContainer::Add;
     /// Adds a property. Throws std::invalid_argument if one with the same

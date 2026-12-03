@@ -5,6 +5,8 @@
 #include <reflect_json/core/detail/float_format.hpp>
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_reader.hpp>
+#include <reflect_json/core/json_text_writer.hpp>
+#include <reflect_json/dom/jtoken_writer.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/enum_names.hpp>
 #include <reflect_json/serialization/runtime_contract.hpp>
@@ -239,6 +241,43 @@ bool advance_for(JsonReader& reader, const serialization_context& context) {
 
 template <typename T>
 void read_current(JsonReader& reader, T& out, const serialization_context& context);
+
+/// Reads the JSON value at the reader into a new node of type N, or of any
+/// type for JToken.
+template <typename N>
+std::unique_ptr<N> read_node(JsonReader& reader) {
+    static_assert(!std::same_as<N, JProperty> && !std::same_as<N, JContainer>,
+                  "reflect_json: only JToken, JValue, JRaw, JObject and JArray can be read");
+    if constexpr (std::same_as<N, JRaw>) {
+        std::string json;
+        JsonTextWriter writer(json);
+        writer.WriteToken(reader);
+        writer.Close();
+        return std::make_unique<JRaw>(std::move(json));
+    } else {
+        if constexpr (std::same_as<N, JObject> || std::same_as<N, JArray>) {
+            if (reader.TokenType() == JsonToken::Null || reader.TokenType() == JsonToken::Undefined) {
+                throw_conversion_error<N>(reader);
+            }
+        }
+        JTokenWriter writer;
+        writer.WriteToken(reader);
+        std::unique_ptr<JToken> token = writer.TakeToken();
+        if constexpr (std::same_as<N, JToken>) {
+            return token;
+        } else {
+            constexpr std::string_view expected = std::same_as<N, JObject>  ? "JObject"
+                                                  : std::same_as<N, JArray> ? "JArray"
+                                                                            : "JValue";
+            if (class_name_of(*token) != expected) {
+                throw_serialization_error(reader, "Deserialized JSON type '" + std::string(class_name_of(*token)) +
+                                                      "' is not compatible with expected type '" +
+                                                      std::string(expected) + "'.");
+            }
+            return std::unique_ptr<N>(static_cast<N*>(token.release()));
+        }
+    }
+}
 
 /// Creates a T from the reader's current token: default-constructed and
 /// then read into, or through the constructor reading picks for it (see
@@ -719,6 +758,10 @@ consteval json_shape shape_of() {
     constexpr type_category category = category_of<A>;
     if constexpr (std::same_as<A, std::monostate>) {
         return json_shape::null;
+    } else if constexpr (std::same_as<A, JObject>) {
+        return json_shape::object;
+    } else if constexpr (std::same_as<A, JArray>) {
+        return json_shape::array;
     } else if constexpr (std::same_as<A, bool>) {
         return json_shape::boolean;
     } else if constexpr (category == type_category::enumeration ||
@@ -867,11 +910,22 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
         static_assert(!std::is_pointer_v<T>, "reflect_json: raw pointers can't be deserialized; use a smart pointer "
                                              "or std::optional");
         using V = typename nullable_value<T>::type;
-        if (token == JsonToken::Null || token == JsonToken::Undefined) {
-            out = T();
+        if constexpr (category_of<V> == type_category::token) {
+            // Null is a node for JToken, JValue and JRaw, and no node for
+            // the others. An existing node is replaced.
+            constexpr bool null_is_node =
+                std::same_as<V, JToken> || std::same_as<V, JValue> || std::same_as<V, JRaw>;
+            if (!null_is_node && (token == JsonToken::Null || token == JsonToken::Undefined)) {
+                out = T();
+            } else if constexpr (std::same_as<T, std::optional<V>>) {
+                out.emplace(std::move(*read_node<V>(reader)));
+            } else {
+                out = read_node<V>(reader);
+            }
             return;
-        }
-        if (out) {
+        } else if (token == JsonToken::Null || token == JsonToken::Undefined) {
+            out = T();
+        } else if (out) {
             // An existing value is reused and filled in.
             read_current(reader, *out, context);
         } else if constexpr (std::same_as<T, std::optional<V>>) {
@@ -882,6 +936,8 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             out = std::make_unique<V>(create_value<V>(reader, context));
         }
         return;
+    } else if constexpr (category == type_category::token) {
+        out = std::move(*read_node<T>(reader));
     } else {
         if (token == JsonToken::Null || token == JsonToken::Undefined) {
             throw_conversion_error<T>(reader);

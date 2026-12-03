@@ -378,6 +378,8 @@ T create_value(JsonReader& reader, const serialization_context& context) {
     }
     if constexpr (category_of<T> == type_category::variant) {
         return read_variant<T>(reader, context);
+    } else if constexpr (category_of<T> == type_category::token) {
+        return std::move(*read_node<T>(reader));
     } else if constexpr (category_of<T> == type_category::object && factory_of<T> != std::meta::info{}) {
         static_assert(factory_error<T>[0] == '\0', std::string_view(factory_error<T>));
         T value = [:factory_of<T>:]();

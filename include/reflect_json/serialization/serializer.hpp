@@ -3,6 +3,7 @@
 
 #include <reflect_json/core/detail/float_format.hpp>
 #include <reflect_json/core/json_writer.hpp>
+#include <reflect_json/dom/jtoken_reader.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/deserializer.hpp>
 #include <reflect_json/serialization/settings.hpp>
@@ -219,6 +220,8 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         writer.WriteEndObject();
     } else if constexpr (category == type_category::tuple) {
         write_tuple(writer, value, context);
+    } else if constexpr (category == type_category::token) {
+        value.WriteTo(writer);
     } else if constexpr (category == type_category::object) {
         write_object(writer, value, context);
     } else {
@@ -487,6 +490,65 @@ private:
 inline const JsonSerializer& detail::default_serializer() {
     static const JsonSerializer serializer;
     return serializer;
+}
+
+template <typename T>
+std::unique_ptr<JToken> JToken::FromObject(const T& value) {
+    return FromObject(value, JsonSerializer::CreateDefault());
+}
+
+template <typename T>
+std::unique_ptr<JToken> JToken::FromObject(const T& value, const JsonSerializer& serializer) {
+    JTokenWriter writer;
+    serializer.Serialize(writer, value);
+    return writer.TakeToken();
+}
+
+namespace detail {
+
+/// Serializes to a tree whose top must be an N.
+template <typename N, typename T>
+N node_from_object(const T& value, const JsonSerializer& serializer, JTokenType type, const char* name) {
+    const auto token = JToken::FromObject(value, serializer);
+    if (token->Type() != type) {
+        throw std::invalid_argument("Object serialized to " + ToString(token->Type()) + ". " + name +
+                                    " instance expected.");
+    }
+    return std::move(static_cast<N&>(*token));
+}
+
+} // namespace detail
+
+template <typename T>
+JObject JObject::FromObject(const T& value) {
+    return FromObject(value, JsonSerializer::CreateDefault());
+}
+
+template <typename T>
+JObject JObject::FromObject(const T& value, const JsonSerializer& serializer) {
+    return detail::node_from_object<JObject>(value, serializer, JTokenType::Object, "JObject");
+}
+
+template <typename T>
+JArray JArray::FromObject(const T& value) {
+    return FromObject(value, JsonSerializer::CreateDefault());
+}
+
+template <typename T>
+JArray JArray::FromObject(const T& value, const JsonSerializer& serializer) {
+    return detail::node_from_object<JArray>(value, serializer, JTokenType::Array, "JArray");
+}
+
+template <typename T>
+T JToken::ToObject() const {
+    return ToObject<T>(JsonSerializer::CreateDefault());
+}
+
+template <typename T>
+T JToken::ToObject(const JsonSerializer& serializer) const {
+    const JToken& token = Type() == JTokenType::Property ? *Children().begin() : *this;
+    JTokenReader reader(token);
+    return serializer.Deserialize<T>(reader);
 }
 
 } // namespace reflect_json

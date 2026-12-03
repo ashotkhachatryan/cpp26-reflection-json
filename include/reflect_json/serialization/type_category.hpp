@@ -17,6 +17,8 @@
 
 namespace reflect_json {
 
+class JToken;
+
 /// The way a type is written to and read from JSON.
 enum class type_category {
     primitive,  ///< bool, integers, floating point, BigInteger: a JSON literal or number.
@@ -28,6 +30,7 @@ enum class type_category {
     map,        ///< A range of key-value pairs, such as std::map: an object.
     tuple,      ///< std::pair, std::tuple and other tuple-like types: an object with Item1, Item2...
     variant,    ///< std::variant: the active alternative, chosen by the JSON value's shape when read.
+    token,      ///< A node of a tree (JObject, JArray, JValue, JRaw): its own JSON.
     object,     ///< Any other class: an object with a property per member.
     unsupported,///< None of the above, such as a union or a function.
 };
@@ -117,11 +120,17 @@ struct is_variant<std::variant<Ts...>> : std::true_type {};
 template <typename T>
 concept json_variant = detail::is_variant<T>::value;
 
+/// A node of a tree.
+template <typename T>
+concept json_token_node = std::is_class_v<T> && std::is_base_of_v<JToken, T>;
+
 namespace detail {
 
 template <typename T>
 consteval type_category detect_category() {
-    if constexpr (json_primitive<T>) {
+    if constexpr (json_token_node<T>) {
+        return type_category::token;
+    } else if constexpr (json_primitive<T>) {
         return type_category::primitive;
     } else if constexpr (json_string<T>) {
         return type_category::string;
