@@ -18,9 +18,22 @@ namespace reflect_json {
 ///
 /// The text must stay alive while the reader uses it. Strings must be UTF-8.
 ///
-/// The reader is strict for now: it accepts RFC 8259 JSON only. Lenient
-/// extensions (comments, single quotes, trailing commas, the `\'` escape and
-/// others) come with M7. An unexpected end of input throws.
+/// By default the reader is strict: it accepts RFC 8259 JSON only, and an
+/// unexpected end of input throws. With StrictMode(false) it is lenient:
+///
+/// - `/* */` and `//` comments are read as Comment tokens;
+/// - strings may be in single quotes, hold control characters such as line
+///   breaks, and use the `\'` escape;
+/// - property names may be unquoted: letters, digits, `_`, `$` and
+///   characters outside ASCII;
+/// - trailing commas are ignored, and an empty slot in an array is an
+///   Undefined token;
+/// - `undefined`, `NaN`, `Infinity` and `-Infinity` are values;
+/// - numbers may be hexadecimal (`0x1F`), octal (`017`), or start or end
+///   with the decimal point;
+/// - `new Name(...)` is a constructor;
+/// - any Unicode whitespace, and NUL characters, may separate tokens;
+/// - Read() returns false at the end of the input, even inside a container.
 ///
 /// Bytes inside strings must be valid UTF-8; an invalid sequence throws.
 /// Escape sequences are decoded to UTF-8. A `\u` escape for half of a
@@ -48,6 +61,10 @@ public:
 
     JsonTextReader(JsonTextReader&&) noexcept = default;
     JsonTextReader& operator=(JsonTextReader&&) noexcept = default;
+
+    /// Whether only RFC 8259 JSON is accepted. The default is true.
+    [[nodiscard]] bool StrictMode() const noexcept { return strict_; }
+    void StrictMode(bool value) noexcept { strict_ = value; }
 
     /// Reads the next token. Returns false at the end of the input.
     /// Throws JsonReaderException for invalid JSON.
@@ -115,11 +132,31 @@ private:
     };
 
     bool parse_value();
+    /// Reads a value that only the lenient reader accepts. Returns false if
+    /// there is none at `pos_`.
+    bool parse_lenient_value(char first);
+    /// Reads a comment, and makes it the current token.
+    void parse_comment();
+    void parse_unquoted_name(std::string& out);
+    /// Reads `NaN`, `Infinity` or `-Infinity`.
+    void parse_special_number(std::string_view literal, double value);
+    void parse_constructor();
+    /// Skips a whitespace character (any Unicode one, or NUL, when lenient).
+    /// Returns false if there is none at `pos_`.
+    bool skip_whitespace_character();
     bool parse_object();
     bool parse_property();
     bool parse_post_value();
-    void parse_string();
+    void parse_string(char quote);
     void parse_number();
+    /// Reads a hexadecimal or octal number.
+    void parse_other_base(std::string_view number);
+    /// The length of the non-ASCII whitespace character at `pos_`, or 0.
+    [[nodiscard]] std::size_t unicode_whitespace() const;
+    /// Adds the character at `pos_` to `out`.
+    void append_character(std::string& out);
+    /// Reads `literal` and checks that a separator follows it.
+    void match_literal(std::string_view literal, std::string_view error);
     void parse_integer(std::string_view number, bool has_fraction_or_exponent);
     [[noreturn]] void throw_invalid_number(std::string_view message);
     std::string read_string(char quote);
@@ -127,7 +164,8 @@ private:
     char32_t read_hex4();
     void parse_literal(std::string_view literal, JsonToken token, TokenValue value,
                        std::string_view error);
-    [[nodiscard]] bool is_separator(char c) const noexcept;
+    /// Whether the character at `pos_` ends a literal.
+    [[nodiscard]] bool at_separator() const;
     void eat_whitespace();
     void process_line_feed();
     void process_carriage_return();
@@ -165,6 +203,7 @@ private:
     std::size_t line_start_ = 0;
     int line_number_ = 1;
     read_type read_type_ = read_type::read;
+    bool strict_ = true;
 };
 
 } // namespace reflect_json

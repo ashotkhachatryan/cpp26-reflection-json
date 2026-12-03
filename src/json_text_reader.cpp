@@ -52,6 +52,16 @@ bool is_number_character(char c) noexcept {
     }
 }
 
+// Whitespace that is a single ASCII character.
+bool is_ascii_whitespace(char c) noexcept { return c == ' ' || (c >= '\t' && c <= '\r') || c == '\0'; }
+
+// A character of an unquoted name: a letter, digit, `_`, `$` or the start
+// of a character outside ASCII.
+bool is_identifier_character(char c) noexcept {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' ||
+           static_cast<unsigned char>(c) >= 0x80;
+}
+
 // The longest integer text, sign included, that is read as a BigInteger.
 constexpr std::size_t max_integer_length = 380;
 
@@ -88,6 +98,35 @@ number_kind classify_number(std::string_view text) noexcept {
             return number_kind::invalid;
         }
         kind = number_kind::floating;
+    }
+    if (text.starts_with('e') || text.starts_with('E')) {
+        text.remove_prefix(1);
+        if (text.starts_with('+') || text.starts_with('-')) {
+            text.remove_prefix(1);
+        }
+        if (skip_digits(text) == 0) {
+            return number_kind::invalid;
+        }
+        kind = number_kind::floating;
+    }
+    return text.empty() ? kind : number_kind::invalid;
+}
+
+// Checks the lenient number grammar: as above, but the integer may have
+// leading zeros, and either side of the decimal point may be empty.
+number_kind classify_lenient_number(std::string_view text) noexcept {
+    if (text.starts_with('-')) {
+        text.remove_prefix(1);
+    }
+    std::size_t digits = skip_digits(text);
+    number_kind kind = number_kind::integer;
+    if (text.starts_with('.')) {
+        text.remove_prefix(1);
+        digits += skip_digits(text);
+        kind = number_kind::floating;
+    }
+    if (digits == 0) {
+        return number_kind::invalid;
     }
     if (text.starts_with('e') || text.starts_with('E')) {
         text.remove_prefix(1);
@@ -177,6 +216,10 @@ bool JsonTextReader::Read() {
                 SetToken(JsonToken::None);
                 return false;
             }
+            if (!strict_ && text_[pos_] == '/') {
+                parse_comment();
+                return true;
+            }
             throw CreateException(
                 std::format("Additional text encountered after finished reading JSON content: {}.",
                             character_at(pos_)));
@@ -209,14 +252,20 @@ int JsonTextReader::LinePosition() const noexcept {
 bool JsonTextReader::parse_value() {
     while (true) {
         if (at_end()) {
-            if (CurrentState() == State::Start && SupportMultipleContent()) {
+            if (!strict_ || (CurrentState() == State::Start && SupportMultipleContent())) {
                 return false;
             }
             throw_unexpected_end();
         }
+        if (skip_whitespace_character()) {
+            continue;
+        }
         const char c = text_[pos_];
+        if (!strict_ && parse_lenient_value(c)) {
+            return true;
+        }
         switch (c) {
-        case '"': parse_string(); return true;
+        case '"': parse_string('"'); return true;
         case '-':
         case '.':
         case '0':
@@ -276,7 +325,10 @@ bool JsonTextReader::parse_value() {
             return true;
         case ']':
             // Strict: only an empty array may end where a value is expected.
-            if (CurrentState() != State::ArrayStart) {
+            // Lenient: any array may, after a comma.
+            if (strict_ ? CurrentState() != State::ArrayStart
+                        : read_type_ != read_type::read && CurrentState() != State::ArrayStart &&
+                              CurrentState() != State::Array && CurrentState() != State::PostValue) {
                 if (read_type_ != read_type::read) {
                     throw_unexpected_character_in_typed_read();
                 }
@@ -285,10 +337,6 @@ bool JsonTextReader::parse_value() {
             ++pos_;
             SetToken(JsonToken::EndArray);
             return true;
-        case ' ':
-        case '\t': ++pos_; break;
-        case '\n': process_line_feed(); break;
-        case '\r': process_carriage_return(); break;
         case ',':
             if (read_type_ != read_type::read) {
                 // An empty slot: it becomes an Undefined token and the comma
@@ -301,6 +349,11 @@ bool JsonTextReader::parse_value() {
                 --pos_;
                 throw error;
             }
+            if (!strict_) {
+                // An empty slot; the comma is the separator after it.
+                SetToken(JsonToken::Undefined);
+                return true;
+            }
             throw_unexpected_character(pos_);
         default:
             if (read_type_ != read_type::read) {
@@ -312,35 +365,41 @@ bool JsonTextReader::parse_value() {
 }
 
 bool JsonTextReader::parse_object() {
-    while (true) {
-        if (at_end()) {
-            throw_unexpected_end();
+    eat_whitespace();
+    if (at_end()) {
+        if (!strict_) {
+            return false;
         }
-        switch (text_[pos_]) {
-        case '}':
-            // Strict: after a comma another property must follow.
-            if (CurrentState() != State::ObjectStart) {
-                return parse_property();
-            }
-            SetToken(JsonToken::EndObject);
-            ++pos_;
-            return true;
-        case ' ':
-        case '\t': ++pos_; break;
-        case '\n': process_line_feed(); break;
-        case '\r': process_carriage_return(); break;
-        default: return parse_property();
-        }
+        throw_unexpected_end();
     }
+    const char c = text_[pos_];
+    // Strict: after a comma another property must follow.
+    if (c == '}' && (!strict_ || CurrentState() == State::ObjectStart)) {
+        SetToken(JsonToken::EndObject);
+        ++pos_;
+        return true;
+    }
+    if (c == '/' && !strict_) {
+        parse_comment();
+        return true;
+    }
+    return parse_property();
 }
 
 bool JsonTextReader::parse_property() {
-    if (text_[pos_] != '"') {
+    const char first = text_[pos_];
+    char quote = '\0';
+    std::string name;
+    if (first == '"' || (first == '\'' && !strict_)) {
+        quote = first;
+        ++pos_;
+        name = read_string(quote);
+    } else if (!strict_ && is_identifier_character(first)) {
+        parse_unquoted_name(name);
+    } else {
         throw CreateException(
             std::format("Invalid property identifier character: {}.", character_at(pos_)));
     }
-    ++pos_;
-    std::string name = read_string('"');
 
     eat_whitespace();
     if (at_end()) {
@@ -353,20 +412,32 @@ bool JsonTextReader::parse_property() {
     }
     ++pos_;
     SetToken(JsonToken::PropertyName, std::move(name));
-    QuoteChar('"');
+    QuoteChar(quote);
     return true;
 }
 
 bool JsonTextReader::parse_post_value() {
     while (true) {
         if (at_end()) {
-            if (Depth() > 0) {
+            if (strict_ && Depth() > 0) {
                 throw_unexpected_end();
             }
             CurrentState(State::Finished);
             return false;
         }
+        if (skip_whitespace_character()) {
+            continue;
+        }
         const char c = text_[pos_];
+        if (!strict_ && c == '/') {
+            parse_comment();
+            return true;
+        }
+        if (!strict_ && c == ')') {
+            ++pos_;
+            SetToken(JsonToken::EndConstructor);
+            return true;
+        }
         switch (c) {
         case '}':
             ++pos_;
@@ -380,10 +451,6 @@ bool JsonTextReader::parse_post_value() {
             ++pos_;
             SetStateBasedOnCurrent();
             return false;
-        case ' ':
-        case '\t': ++pos_; break;
-        case '\n': process_line_feed(); break;
-        case '\r': process_carriage_return(); break;
         default:
             // With multiple content, root values need no comma between them.
             if (SupportMultipleContent() && Depth() == 0) {
@@ -397,11 +464,199 @@ bool JsonTextReader::parse_post_value() {
     }
 }
 
-void JsonTextReader::parse_string() {
+bool JsonTextReader::parse_lenient_value(char first) {
+    const bool plain = read_type_ == read_type::read;
+    const bool number = plain || reading_integer() || read_type_ == read_type::as_double ||
+                        read_type_ == read_type::as_string;
+    switch (first) {
+    case '\'': parse_string('\''); return true;
+    case '/': parse_comment(); return true;
+    case 'N':
+        if (!number) {
+            return false;
+        }
+        parse_special_number("NaN", std::numeric_limits<double>::quiet_NaN());
+        return true;
+    case 'I':
+        if (!number) {
+            return false;
+        }
+        parse_special_number("Infinity", std::numeric_limits<double>::infinity());
+        return true;
+    case '-':
+        if (!number || !ensure(2) || text_[pos_ + 1] != 'I') {
+            return false;
+        }
+        parse_special_number("-Infinity", -std::numeric_limits<double>::infinity());
+        return true;
+    case 'u':
+        if (!plain) {
+            return false;
+        }
+        parse_literal("undefined", JsonToken::Undefined, {}, "Error parsing undefined value.");
+        return true;
+    case 'n':
+        if (!plain || !ensure(2) || text_[pos_ + 1] != 'e') {
+            return false;
+        }
+        parse_constructor();
+        return true;
+    case ')':
+        if (!plain) {
+            return false;
+        }
+        ++pos_;
+        SetToken(JsonToken::EndConstructor);
+        return true;
+    default: return false;
+    }
+}
+
+std::size_t JsonTextReader::unicode_whitespace() const {
+    if (static_cast<unsigned char>(text_[pos_]) < 0x80) {
+        return 0;
+    }
+    (void)ensure(4); // the longest UTF-8 sequence
+    const auto sequence = check_utf8(text_, pos_);
+    return sequence.valid && detail::is_unicode_whitespace(detail::decode_utf8(text_, pos_, sequence.length))
+               ? sequence.length
+               : 0;
+}
+
+void JsonTextReader::parse_comment() {
     ++pos_;
-    std::string value = read_string('"');
+    if (at_end()) {
+        throw CreateException("Unexpected end while parsing comment.");
+    }
+    const char kind = text_[pos_];
+    if (kind != '*' && kind != '/') {
+        throw CreateException(std::format("Error parsing comment. Expected: *, got {}.", character_at(pos_)));
+    }
+    ++pos_;
+    const std::size_t start = pos_;
+    while (true) {
+        if (at_end()) {
+            if (kind == '*') {
+                throw CreateException("Unexpected end while parsing comment.");
+            }
+            break;
+        }
+        const char c = text_[pos_];
+        if (kind == '/' && (c == '\n' || c == '\r')) {
+            break;
+        }
+        if (kind == '*' && c == '*' && ensure(2) && text_[pos_ + 1] == '/') {
+            const std::size_t end = pos_;
+            pos_ += 2;
+            SetToken(JsonToken::Comment, std::string(text_.substr(start, end - start)));
+            return;
+        }
+        if (c == '\n') {
+            process_line_feed();
+        } else if (c == '\r') {
+            process_carriage_return();
+        } else {
+            ++pos_;
+        }
+    }
+    SetToken(JsonToken::Comment, std::string(text_.substr(start, pos_ - start)));
+}
+
+void JsonTextReader::parse_unquoted_name(std::string& out) {
+    while (true) {
+        if (at_end()) {
+            throw CreateException("Unexpected end while parsing unquoted property name.");
+        }
+        const char c = text_[pos_];
+        if (c == ':' || is_ascii_whitespace(c) || unicode_whitespace() > 0) {
+            return;
+        }
+        if (!is_identifier_character(c)) {
+            throw CreateException(
+                std::format("Invalid JavaScript property identifier character: {}.", character_at(pos_)));
+        }
+        append_character(out);
+    }
+}
+
+void JsonTextReader::append_character(std::string& out) {
+    (void)ensure(4); // the longest UTF-8 sequence
+    const auto sequence = check_utf8(text_, pos_);
+    if (!sequence.valid) {
+        throw CreateException(std::format("Invalid UTF-8 sequence: {}.", character_at(pos_)));
+    }
+    out.append(text_.substr(pos_, sequence.length));
+    pos_ += sequence.length;
+}
+
+void JsonTextReader::parse_special_number(std::string_view literal, double value) {
+    const std::string error = std::format("Error parsing {} value.", literal);
+    match_literal(literal, error);
+    if (reading_integer()) {
+        throw CreateException(std::format("Cannot read {} value.", literal));
+    }
+    if (read_type_ == read_type::as_string) {
+        SetToken(JsonToken::String, std::string(literal));
+    } else {
+        SetToken(JsonToken::Float, value);
+    }
+}
+
+void JsonTextReader::parse_constructor() {
+    match_literal("new", "Unexpected content while parsing JSON.");
+    eat_whitespace();
+    std::string name;
+    while (true) {
+        if (at_end()) {
+            throw CreateException("Unexpected end while parsing constructor.");
+        }
+        const char c = text_[pos_];
+        if (c == '(' || is_ascii_whitespace(c) || unicode_whitespace() > 0) {
+            break;
+        }
+        if (!is_identifier_character(c) || c == '_' || c == '$') {
+            throw CreateException(
+                std::format("Unexpected character while parsing constructor: {}.", character_at(pos_)));
+        }
+        append_character(name);
+    }
+    if (name.empty()) {
+        throw CreateException("Empty constructor name.");
+    }
+    eat_whitespace();
+    if (at_end()) {
+        throw CreateException("Unexpected end while parsing constructor.");
+    }
+    if (text_[pos_] != '(') {
+        throw CreateException(
+            std::format("Unexpected character while parsing constructor: {}.", character_at(pos_)));
+    }
+    ++pos_;
+    SetToken(JsonToken::StartConstructor, std::move(name));
+}
+
+void JsonTextReader::match_literal(std::string_view literal, std::string_view error) {
+    if (!ensure(literal.size())) {
+        pos_ = text_.size();
+        throw_unexpected_end();
+    }
+    for (std::size_t i = 0; i < literal.size(); ++i) {
+        if (text_[pos_ + i] != literal[i]) {
+            pos_ += i;
+            throw CreateException(error);
+        }
+    }
+    pos_ += literal.size();
+    if (!at_end() && !at_separator()) {
+        throw CreateException(error);
+    }
+}
+
+void JsonTextReader::parse_string(char quote) {
+    ++pos_;
+    std::string value = read_string(quote);
     SetToken(JsonToken::String, std::move(value));
-    QuoteChar('"');
+    QuoteChar(quote);
 }
 
 void JsonTextReader::parse_number() {
@@ -411,13 +666,18 @@ void JsonTextReader::parse_number() {
     }
     // A number also ends at ')' and '/'; what follows is then checked as the
     // text after a value.
-    if (!at_end() && !is_separator(text_[pos_]) && text_[pos_] != ')' && text_[pos_] != '/') {
+    if (!at_end() && text_[pos_] != ')' && text_[pos_] != '/' && !at_separator()) {
         throw CreateException(std::format("Unexpected character encountered while parsing number: {}.",
                                           character_at(pos_)));
     }
 
     const std::string_view number = text_.substr(start, pos_ - start);
-    const number_kind kind = classify_number(number);
+    if (!strict_ && number.size() > 1 && number[0] == '0' && number[1] != '.' && number[1] != 'e' &&
+        number[1] != 'E') {
+        parse_other_base(number);
+        return;
+    }
+    const number_kind kind = strict_ ? classify_number(number) : classify_lenient_number(number);
     if (kind == number_kind::invalid) {
         throw_invalid_number(std::format("Input string '{}' is not a valid {}.", number, number_type_name()));
     }
@@ -455,6 +715,27 @@ void JsonTextReader::parse_number() {
         throw_invalid_number(std::format("JSON integer {} is too large to parse.", number));
     }
     SetToken(JsonToken::Integer, BigInteger::Parse(number));
+}
+
+void JsonTextReader::parse_other_base(std::string_view number) {
+    const bool hexadecimal = number[1] == 'x' || number[1] == 'X';
+    const std::string_view digits = number.substr(hexadecimal ? 2 : 1);
+    const bool int32 = read_type_ == read_type::as_int32;
+    std::uint64_t bits = 0;
+    const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), bits, hexadecimal ? 16 : 8);
+    if (digits.empty() || result.ec != std::errc{} || result.ptr != digits.data() + digits.size() ||
+        (int32 && bits > std::numeric_limits<std::uint32_t>::max())) {
+        throw_invalid_number(std::format("Input string '{}' is not a valid {}.", number,
+                                         read_type_ == read_type::as_int64 ? "number" : number_type_name()));
+    }
+    // The digits are the bits of the value: 0xFFFFFFFFFFFFFFFF is -1.
+    const std::int64_t value = int32 ? static_cast<std::int32_t>(static_cast<std::uint32_t>(bits))
+                                     : static_cast<std::int64_t>(bits);
+    switch (read_type_) {
+    case read_type::as_string: SetToken(JsonToken::String, std::string(number)); break;
+    case read_type::as_double: SetToken(JsonToken::Float, static_cast<double>(value)); break;
+    default: SetToken(JsonToken::Integer, value); break;
+    }
 }
 
 std::string_view JsonTextReader::number_type_name() const noexcept {
@@ -507,6 +788,16 @@ std::string JsonTextReader::read_string(char quote) {
             continue;
         }
         const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 && !strict_) {
+            if (c == '\n') {
+                process_line_feed();
+            } else if (c == '\r') {
+                process_carriage_return();
+            } else {
+                ++pos_;
+            }
+            continue;
+        }
         if (byte < 0x20) {
             throw CreateException(std::format("Invalid control character in string: U+{:04X}.",
                                               static_cast<unsigned>(byte)));
@@ -539,17 +830,24 @@ void JsonTextReader::read_escape(std::string& out) {
     case '"':
     case '\\':
     case '/': out += c; ++pos_; return;
+    case '\'':
+        if (!strict_) {
+            out += c;
+            ++pos_;
+            return;
+        }
+        break;
     case 'b': out += '\b'; ++pos_; return;
     case 'f': out += '\f'; ++pos_; return;
     case 'n': out += '\n'; ++pos_; return;
     case 'r': out += '\r'; ++pos_; return;
     case 't': out += '\t'; ++pos_; return;
-    case 'u': break;
-    default: {
+    default: break;
+    }
+    if (c != 'u') {
         const std::string shown = character_at(pos_);
         pos_ += check_utf8(text_, pos_).length;
         throw CreateException(std::format("Bad JSON escape sequence: \\{}.", shown));
-    }
     }
 
     ++pos_;
@@ -625,7 +923,7 @@ void JsonTextReader::parse_literal(std::string_view literal, JsonToken token, To
         }
     }
     pos_ += literal.size();
-    if (!at_end() && !is_separator(text_[pos_])) {
+    if (!at_end() && !at_separator()) {
         if (typed) {
             throw_unexpected_character(pos_);
         }
@@ -674,8 +972,8 @@ std::optional<std::vector<std::uint8_t>> JsonTextReader::ReadAsBytes() {
     return JsonReader::ReadAsBytes();
 }
 
-bool JsonTextReader::is_separator(char c) const noexcept {
-    switch (c) {
+bool JsonTextReader::at_separator() const {
+    switch (text_[pos_]) {
     case '}':
     case ']':
     case ',':
@@ -683,19 +981,43 @@ bool JsonTextReader::is_separator(char c) const noexcept {
     case '\t':
     case '\n':
     case '\r': return true;
-    default: return false;
+    case '/':
+        return !strict_ && ensure(2) && (text_[pos_ + 1] == '*' || text_[pos_ + 1] == '/');
+    case ')':
+        return !strict_ && (CurrentState() == State::Constructor || CurrentState() == State::ConstructorStart);
+    case '\v':
+    case '\f': return !strict_;
+    default: return !strict_ && unicode_whitespace() > 0;
     }
 }
 
 void JsonTextReader::eat_whitespace() {
-    while (!at_end()) {
-        switch (text_[pos_]) {
-        case ' ':
-        case '\t': ++pos_; break;
-        case '\n': process_line_feed(); break;
-        case '\r': process_carriage_return(); break;
-        default: return;
+    while (!at_end() && skip_whitespace_character()) {
+    }
+}
+
+bool JsonTextReader::skip_whitespace_character() {
+    const char c = text_[pos_];
+    switch (c) {
+    case ' ':
+    case '\t': ++pos_; return true;
+    case '\n': process_line_feed(); return true;
+    case '\r': process_carriage_return(); return true;
+    case '\v':
+    case '\f':
+    case '\0':
+        if (strict_) {
+            return false;
         }
+        ++pos_;
+        return true;
+    default:
+        if (strict_ || static_cast<unsigned char>(c) < 0x80) {
+            return false;
+        }
+        const std::size_t length = unicode_whitespace();
+        pos_ += length;
+        return length > 0;
     }
 }
 

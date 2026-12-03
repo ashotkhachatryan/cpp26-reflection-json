@@ -10,6 +10,12 @@ namespace reflect_json::detail {
 inline bool is_high_surrogate(char32_t c) noexcept { return c >= 0xD800 && c <= 0xDBFF; }
 inline bool is_low_surrogate(char32_t c) noexcept { return c >= 0xDC00 && c <= 0xDFFF; }
 
+// Whitespace outside ASCII.
+inline bool is_unicode_whitespace(char32_t c) noexcept {
+    return c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 ||
+           c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
 // Appends a code point (never a surrogate) as UTF-8.
 inline void append_utf8(std::string& out, char32_t c) {
     if (c < 0x80) {

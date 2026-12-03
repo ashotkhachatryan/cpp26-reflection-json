@@ -8,6 +8,7 @@ add_executable(reflect_json_tests
   core/json_round_trip_test.cpp
   core/json_text_reader_test.cpp
   core/json_text_reader_errors_test.cpp
+  core/json_text_reader_lenient_test.cpp
   core/json_text_reader_lines_test.cpp
   core/json_text_reader_numbers_test.cpp
   core/json_text_reader_read_as_test.cpp
