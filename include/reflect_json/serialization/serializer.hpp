@@ -4,6 +4,7 @@
 #include <reflect_json/core/detail/float_format.hpp>
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/dom/jtoken_reader.hpp>
+#include <reflect_json/serialization/callbacks.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/deserializer.hpp>
 #include <reflect_json/serialization/settings.hpp>
@@ -122,6 +123,7 @@ void write_at(JsonWriter& writer, const void* address, const serialization_conte
 
 template <typename T>
 void write_object(JsonWriter& writer, const T& value, const serialization_context& context) {
+    call_callbacks<OnSerializing>(value);
     writer.WriteStartObject();
     for (const runtime_property& property : runtime_contract_of<T>().properties()) {
         const void* address = property.address_in(&value);
@@ -149,6 +151,7 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
         property.write(writer, address, context);
     }
     writer.WriteEndObject();
+    call_callbacks<OnSerialized>(value);
 }
 
 template <typename T>

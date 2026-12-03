@@ -39,6 +39,7 @@ add_executable(reflect_json_tests
   dom/jtoken_writer_test.cpp
   converters/string_enum_converter_test.cpp
   serialization/annotations_test.cpp
+  serialization/callbacks_test.cpp
   serialization/constructor_test.cpp
   serialization/date_converters_test.cpp
   serialization/date_parse_test.cpp
@@ -115,6 +116,16 @@ add_compile_fail_test(factory_not_a_function compile_fail/factory_not_a_function
   "the Factory of 'Thing' must be a function or a static member function")
 add_compile_fail_test(unsupported_map_key compile_fail/unsupported_map_key.cpp
   "this map key type can't be written as a JSON property name")
+add_compile_fail_test(callback_not_const compile_fail/callback_not_const.cpp
+  "reflect_json: the callback .* must be const")
+add_compile_fail_test(callback_with_parameters compile_fail/callback_with_parameters.cpp
+  "reflect_json: the callback .* can't have parameters")
+add_compile_fail_test(callback_virtual compile_fail/callback_virtual.cpp
+  "reflect_json: the callback .* can't be virtual")
+add_compile_fail_test(callback_static compile_fail/callback_static.cpp
+  "reflect_json: the callback .* can't be static")
+add_compile_fail_test(callback_returns compile_fail/callback_returns.cpp
+  "reflect_json: the callback .* must return void")
 
 if(TARGET reflect_json_example)
   # The example must run and reach its last line.

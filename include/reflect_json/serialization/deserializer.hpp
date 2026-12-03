@@ -9,6 +9,7 @@
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_text_writer.hpp>
 #include <reflect_json/dom/jtoken_writer.hpp>
+#include <reflect_json/serialization/callbacks.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/enum_names.hpp>
 #include <reflect_json/serialization/runtime_contract.hpp>
@@ -607,6 +608,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         }
         throw_conversion_error<T>(reader);
     }
+    call_callbacks<OnDeserializing>(out);
     const runtime_object_contract& contract = runtime_contract_of<T>();
     const auto& properties = contract.properties();
     // What the JSON has for each property, kept only when some property is
@@ -621,6 +623,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
             for (std::size_t i = 0; i < presences.size(); ++i) {
                 end_property(reader, out, properties[i], presences[i], context);
             }
+            call_callbacks<OnDeserialized>(out);
             return;
         }
         const auto& name = std::get<std::string>(reader.Value());

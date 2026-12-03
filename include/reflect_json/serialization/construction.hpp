@@ -315,6 +315,7 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
 
     const std::size_t count = std::max(argument_count, required_argument_count<T>);
     T result = constructors_by_count<T>[count - required_argument_count<T>](values);
+    call_callbacks<OnDeserializing>(result);
     for (const auto& [property, text] : later) {
         JsonTextReader value_reader(text);
         property->read(value_reader, property->address_in(&result), *property, context);
@@ -322,6 +323,7 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     for (std::size_t i = 0; i < properties.size(); ++i) {
         end_property(reader, result, properties[i], presences[i], context, !set_by_parameter[i]);
     }
+    call_callbacks<OnDeserialized>(result);
     return result;
 }
 
