@@ -24,6 +24,7 @@ add_executable(reflect_json_tests
   dom/jtoken_value_test.cpp
   dom/jtoken_navigation_test.cpp
   dom/jtoken_ownership_test.cpp
+  dom/jtoken_change_test.cpp
   dom/jtoken_parse_test.cpp
   dom/jtoken_write_test.cpp
   converters/string_enum_converter_test.cpp

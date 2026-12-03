@@ -222,13 +222,9 @@ private:
         set_line_info(*property);
         JProperty* added = property.get();
         if (existing == nullptr) {
-            object.add_property(std::move(property));
+            object.insert_child(object.Count(), std::move(property));
         } else {
-            std::size_t index = 0;
-            while (object.children()[index].get() != existing) {
-                ++index;
-            }
-            object.replace_property(index, std::move(property));
+            object.replace_child(object.index_of(*existing), std::move(property));
         }
         parent = added;
     }
@@ -238,13 +234,6 @@ private:
 };
 
 } // namespace detail
-
-void JObject::replace_property(std::size_t index, std::unique_ptr<JToken> property) {
-    auto* added = static_cast<JProperty*>(property.get());
-    index_.erase(static_cast<const JProperty&>(*children()[index]).Name());
-    replace_child(index, std::move(property));
-    index_.emplace(added->Name(), added);
-}
 
 namespace {
 

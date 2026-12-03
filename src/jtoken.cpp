@@ -1,4 +1,5 @@
 #include <reflect_json/core/detail/json_position.hpp>
+#include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/dom/jtoken.hpp>
 
 #include <algorithm>
@@ -311,7 +312,7 @@ std::unique_ptr<JToken> JContainer::take(std::unique_ptr<JToken> item) const {
     return item;
 }
 
-void JContainer::validate(const JToken& item) const {
+void JContainer::validate(const JToken& item, const JToken*) const {
     if (item.Type() == JTokenType::Property) {
         throw std::invalid_argument("Can not add " + std::string(class_name_of(item)) + " to " +
                                     std::string(class_name()) + ".");
@@ -319,16 +320,39 @@ void JContainer::validate(const JToken& item) const {
 }
 
 void JContainer::insert_child(std::size_t index, std::unique_ptr<JToken> item) {
-    validate(*item);
+    validate(*item, nullptr);
     item->parent_ = this;
     children_.insert(children_.begin() + static_cast<std::ptrdiff_t>(index), std::move(item));
 }
 
-void JContainer::replace_child(std::size_t index, std::unique_ptr<JToken> item) {
-    validate(*item);
+std::unique_ptr<JToken> JContainer::replace_child(std::size_t index, std::unique_ptr<JToken> item) {
+    validate(*item, children_[index].get());
     item->parent_ = this;
     children_[index]->parent_ = nullptr;
-    children_[index] = std::move(item);
+    return std::exchange(children_[index], std::move(item));
+}
+
+std::unique_ptr<JToken> JContainer::remove_child(std::size_t index) {
+    auto child = std::move(children_[index]);
+    children_.erase(children_.begin() + static_cast<std::ptrdiff_t>(index));
+    child->parent_ = nullptr;
+    return child;
+}
+
+void JContainer::clear_children() { children_.clear(); }
+
+std::size_t JContainer::index_of(const JToken& child) const noexcept { return index_in(*this, child); }
+
+JContainer& JToken::required_parent() const {
+    if (parent_ == nullptr) {
+        throw std::logic_error("The parent is missing.");
+    }
+    return *parent_;
+}
+
+std::unique_ptr<JToken> JToken::Remove() {
+    JContainer& parent = required_parent();
+    return parent.remove_child(parent.index_of(*this));
 }
 
 // JProperty
@@ -384,10 +408,42 @@ JProperty& JProperty::operator=(JProperty&& other) {
     return *this;
 }
 
-void JProperty::validate(const JToken& item) const {
-    if (item.Type() == JTokenType::Property) {
-        throw std::invalid_argument("Can not add JProperty to JProperty.");
+namespace {
+
+[[noreturn]] void fixed_property() { throw JsonException("Cannot add or remove items from JProperty."); }
+
+} // namespace
+
+void JProperty::insert_child(std::size_t index, std::unique_ptr<JToken> item) {
+    if (Count() != 0) {
+        fixed_property();
     }
+    JContainer::insert_child(index, std::move(item));
+}
+
+std::unique_ptr<JToken> JProperty::remove_child(std::size_t) { fixed_property(); }
+
+void JProperty::clear_children() { fixed_property(); }
+
+// JArray
+
+void JArray::check_index(std::size_t index, std::size_t limit) const {
+    if (index >= limit) {
+        throw std::out_of_range("Index " + std::to_string(index) + " is out of range for a JArray of " +
+                                std::to_string(Count()) + " items.");
+    }
+}
+
+std::ptrdiff_t JArray::IndexOf(const JToken& item) const noexcept {
+    return Contains(item) ? static_cast<std::ptrdiff_t>(index_of(item)) : -1;
+}
+
+bool JArray::Remove(const JToken& item) {
+    if (!Contains(item)) {
+        return false;
+    }
+    remove_child(index_of(item));
+    return true;
 }
 
 // JObject
@@ -438,14 +494,52 @@ void JObject::rebuild_index() {
     }
 }
 
-void JObject::add_property(std::unique_ptr<JToken> item) {
-    auto* property = static_cast<JProperty*>(item.get());
-    if (index_.contains(property->Name())) {
-        throw std::invalid_argument("Can not add property " + property->Name() +
+void JObject::validate(const JToken& item, const JToken* existing) const {
+    if (item.Type() != JTokenType::Property) {
+        throw std::invalid_argument("Can not add " + std::string(class_name_of(item)) + " to JObject.");
+    }
+    const std::string& name = static_cast<const JProperty&>(item).Name();
+    const auto found = index_.find(name);
+    if (found != index_.end() && existing != &item && found->second != existing) {
+        throw std::invalid_argument("Can not add property " + name +
                                     " to JObject. Property with the same name already exists on object.");
     }
-    insert_child(Count(), std::move(item));
+}
+
+void JObject::insert_child(std::size_t index, std::unique_ptr<JToken> item) {
+    JToken* added = item.get();
+    JContainer::insert_child(index, std::move(item));
+    auto* property = static_cast<JProperty*>(added);
     index_.emplace(property->Name(), property);
+}
+
+std::unique_ptr<JToken> JObject::replace_child(std::size_t index, std::unique_ptr<JToken> item) {
+    JToken* added = item.get();
+    auto replaced = JContainer::replace_child(index, std::move(item));
+    index_.erase(static_cast<const JProperty&>(*replaced).Name());
+    auto* property = static_cast<JProperty*>(added);
+    index_.emplace(property->Name(), property);
+    return replaced;
+}
+
+std::unique_ptr<JToken> JObject::remove_child(std::size_t index) {
+    auto removed = JContainer::remove_child(index);
+    index_.erase(static_cast<const JProperty&>(*removed).Name());
+    return removed;
+}
+
+void JObject::clear_children() {
+    index_.clear();
+    JContainer::clear_children();
+}
+
+bool JObject::Remove(std::string_view name) {
+    const JProperty* property = Property(name);
+    if (property == nullptr) {
+        return false;
+    }
+    remove_child(index_of(*property));
+    return true;
 }
 
 JProperty* JObject::Property(std::string_view name) noexcept {

@@ -80,6 +80,7 @@ struct JsonLoadSettings {
 
 class JContainer;
 class JToken;
+class JValue;
 
 namespace detail {
 class token_loader;
@@ -127,6 +128,18 @@ concept token_convertible = requires(const JToken& token) {
 };
 
 } // namespace detail
+
+/// Types a JValue can be made from: bool, integers, floating point,
+/// BigInteger, strings, a char, byte vectors and nullptr.
+template <typename T>
+concept json_value_source =
+    !std::derived_from<std::remove_cvref_t<T>, JToken> && std::constructible_from<JValue, T> &&
+    (!std::is_pointer_v<std::decay_t<T>> || std::convertible_to<T, std::string_view>);
+
+/// What can be put in a tree: a node, a pointer that owns one, or a value.
+template <typename T>
+concept json_node_source = std::derived_from<std::remove_cvref_t<T>, JToken> ||
+                           std::convertible_to<T, std::unique_ptr<JToken>> || json_value_source<T>;
 
 /// Iterates over the children of a container as `Item&`.
 template <typename Item, typename Base>
@@ -281,6 +294,20 @@ public:
     [[nodiscard]] std::generator<JToken&> BeforeSelf();
     [[nodiscard]] std::generator<const JToken&> BeforeSelf() const;
 
+    /// Takes the node out of its parent. Throws std::logic_error if it has
+    /// none, and JsonException for a property's value.
+    std::unique_ptr<JToken> Remove();
+    /// Puts `content` in this node's place, and gives the node it replaced.
+    /// Throws std::logic_error if it has no parent.
+    template <json_node_source V>
+    std::unique_ptr<JToken> Replace(V&& content);
+    /// Adds `content` to the parent, after this node.
+    template <json_node_source V>
+    void AddAfterSelf(V&& content);
+    /// Adds `content` to the parent, before this node.
+    template <json_node_source V>
+    void AddBeforeSelf(V&& content);
+
     /// A copy of this node and everything below it, without a parent.
     [[nodiscard]] std::unique_ptr<JToken> DeepClone() const { return clone(); }
 
@@ -329,6 +356,9 @@ private:
     /// A new node of the same dynamic type that takes this one's content.
     [[nodiscard]] virtual std::unique_ptr<JToken> move_out() = 0;
 
+    /// The parent; throws std::logic_error if there is none.
+    [[nodiscard]] JContainer& required_parent() const;
+
     JContainer* parent_ = nullptr;
     int line_number_ = 0;
     int line_position_ = 0;
@@ -341,12 +371,6 @@ using JValueData =
                  std::vector<std::uint8_t>>;
 
 class JValue;
-
-/// Types a JValue can be made from: bool, integers, floating point,
-/// BigInteger, strings, a char, byte vectors and nullptr.
-template <typename T>
-concept json_value_source =
-    !std::derived_from<std::remove_cvref_t<T>, JToken> && std::constructible_from<JValue, T>;
 
 /// A primitive value: null, undefined, a boolean, a number, a string, a
 /// comment or bytes.
@@ -463,6 +487,30 @@ public:
     [[nodiscard]] const_iterator begin() const noexcept { return const_iterator(children_.cbegin()); }
     [[nodiscard]] const_iterator end() const noexcept { return const_iterator(children_.cend()); }
 
+    /// Adds a child at the end: `content` itself when it is moved in and
+    /// has no parent, otherwise a copy. Throws std::invalid_argument for a
+    /// child that can't be here, and JsonException for a property, which
+    /// always has one child.
+    template <json_node_source V>
+    void Add(V&& content) {
+        insert_child(children_.size(), make_child(std::forward<V>(content)));
+    }
+    /// Adds a child at the start.
+    template <json_node_source V>
+    void AddFirst(V&& content) {
+        insert_child(0, make_child(std::forward<V>(content)));
+    }
+    /// Removes every child.
+    void RemoveAll() { clear_children(); }
+    /// Replaces every child with one.
+    template <json_node_source V>
+    void ReplaceAll(V&& content) {
+        auto child = make_child(std::forward<V>(content));
+        validate(*child, child.get());
+        clear_children();
+        insert_child(0, std::move(child));
+    }
+
 protected:
     JContainer() = default;
     /// Copies every child.
@@ -485,12 +533,31 @@ protected:
     /// Whether this is `ancestor`, or somewhere below it.
     [[nodiscard]] bool is_inside(const JToken& ancestor) const noexcept;
 
+    /// The child to insert for `content`.
+    template <json_node_source V>
+    [[nodiscard]] std::unique_ptr<JToken> make_child(V&& content) const {
+        if constexpr (json_value_source<V>) {
+            return std::make_unique<JValue>(std::forward<V>(content));
+        } else {
+            return take(std::forward<V>(content));
+        }
+    }
+
     /// Inserts a child at `index`, after checking it may go there.
-    void insert_child(std::size_t index, std::unique_ptr<JToken> item);
-    /// Replaces the child at `index`.
-    void replace_child(std::size_t index, std::unique_ptr<JToken> item);
-    /// Throws std::invalid_argument if `item` can't be a child here.
-    virtual void validate(const JToken& item) const;
+    virtual void insert_child(std::size_t index, std::unique_ptr<JToken> item);
+    /// Replaces the child at `index`, and gives the old one.
+    virtual std::unique_ptr<JToken> replace_child(std::size_t index, std::unique_ptr<JToken> item);
+    /// Takes out the child at `index`.
+    virtual std::unique_ptr<JToken> remove_child(std::size_t index);
+    /// Removes every child.
+    virtual void clear_children();
+    /// Throws std::invalid_argument if `item` can't be a child here, in
+    /// the place of `existing` (null when adding; `item` itself when it
+    /// replaces every child).
+    virtual void validate(const JToken& item, const JToken* existing) const;
+
+    /// The index of a child.
+    [[nodiscard]] std::size_t index_of(const JToken& child) const noexcept;
 
     [[nodiscard]] const storage& children() const noexcept { return children_; }
 
@@ -498,6 +565,7 @@ protected:
     [[nodiscard]] virtual std::string_view class_name() const noexcept = 0;
 
 private:
+    friend class JToken;
     friend class detail::token_loader;
 
     void adopt_all() noexcept;
@@ -558,7 +626,9 @@ private:
     [[nodiscard]] std::unique_ptr<JToken> move_out() override {
         return std::make_unique<JProperty>(std::move(*this));
     }
-    void validate(const JToken& item) const override;
+    void insert_child(std::size_t index, std::unique_ptr<JToken> item) override;
+    std::unique_ptr<JToken> remove_child(std::size_t index) override;
+    void clear_children() override;
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JProperty"; }
 
     std::string name_;
@@ -585,20 +655,41 @@ public:
 
     using JToken::operator[];
 
-    /// Adds an item at the end: `item` itself when it is moved in and has
-    /// no parent, otherwise a copy.
-    void Add(const JToken& item) { insert_child(Count(), take(item)); }
-    void Add(JToken&& item) { insert_child(Count(), take(std::move(item))); }
-    void Add(std::unique_ptr<JToken> item) { insert_child(Count(), take(std::move(item))); }
-    template <json_value_source V>
-    void Add(V&& value) {
-        Add(JValue(std::forward<V>(value)));
+    /// Puts `content` in the place of the item at `index`. Throws
+    /// std::out_of_range past the end.
+    template <json_node_source V>
+    void Item(std::size_t index, V&& content) {
+        check_index(index, Count());
+        replace_child(index, make_child(std::forward<V>(content)));
     }
+    /// Adds an item before the one at `index`, or at the end.
+    template <json_node_source V>
+    void Insert(std::size_t index, V&& content) {
+        check_index(index, Count() + 1);
+        insert_child(index, make_child(std::forward<V>(content)));
+    }
+    using JToken::Remove;
+    /// Takes out the item at `index`. Throws std::out_of_range past the end.
+    std::unique_ptr<JToken> RemoveAt(std::size_t index) {
+        check_index(index, Count());
+        return remove_child(index);
+    }
+    /// Removes an item of this array; false if it isn't one.
+    bool Remove(const JToken& item);
+    /// Removes every item.
+    void Clear() { RemoveAll(); }
+    /// The index of an item of this array (the node itself, not an equal
+    /// one), or -1.
+    [[nodiscard]] std::ptrdiff_t IndexOf(const JToken& item) const noexcept;
+    /// Whether a node is an item of this array.
+    [[nodiscard]] bool Contains(const JToken& item) const noexcept { return item.Parent() == this; }
 
 private:
     [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JArray>(*this); }
     [[nodiscard]] std::unique_ptr<JToken> move_out() override { return std::make_unique<JArray>(std::move(*this)); }
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JArray"; }
+    /// Throws std::out_of_range unless `index` is below `limit`.
+    void check_index(std::size_t index, std::size_t limit) const;
 };
 
 /// A JSON object: properties in the order they were added, found by name.
@@ -624,18 +715,28 @@ public:
     /// Parses JSON text holding an object.
     [[nodiscard]] static JObject Parse(std::string_view json, const JsonLoadSettings& settings = {});
 
+    using JContainer::Add;
     /// Adds a property. Throws std::invalid_argument if one with the same
     /// name exists.
-    void Add(const JProperty& property) { add_property(take(property)); }
-    void Add(JProperty&& property) { add_property(take(std::move(property))); }
-    void Add(std::string name, const JToken& value) { Add(JProperty(std::move(name), value)); }
-    void Add(std::string name, JToken&& value) {
-        add_property(std::make_unique<JProperty>(std::move(name), take(std::move(value))));
-    }
-    template <json_value_source V>
+    template <json_node_source V>
     void Add(std::string name, V&& value) {
-        Add(JProperty(std::move(name), JValue(std::forward<V>(value))));
+        insert_child(Count(), std::make_unique<JProperty>(std::move(name), make_child(std::forward<V>(value))));
     }
+
+    /// Sets the value of a property, adding it at the end if there is none
+    /// with this name.
+    template <json_node_source V>
+    void Item(std::string name, V&& value) {
+        if (JProperty* property = Property(name)) {
+            property->Value(make_child(std::forward<V>(value)));
+        } else {
+            Add(std::move(name), std::forward<V>(value));
+        }
+    }
+
+    using JToken::Remove;
+    /// Removes the property with this name; false if there is none.
+    bool Remove(std::string_view name);
 
     /// The property with this name (matched exactly), or null.
     [[nodiscard]] JProperty* Property(std::string_view name) noexcept;
@@ -662,12 +763,14 @@ private:
         std::size_t operator()(std::string_view name) const noexcept { return std::hash<std::string_view>{}(name); }
     };
 
-    void add_property(std::unique_ptr<JToken> property);
+    void insert_child(std::size_t index, std::unique_ptr<JToken> item) override;
+    std::unique_ptr<JToken> replace_child(std::size_t index, std::unique_ptr<JToken> item) override;
+    std::unique_ptr<JToken> remove_child(std::size_t index) override;
+    void clear_children() override;
     void rebuild_index();
     [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JObject>(*this); }
     [[nodiscard]] std::unique_ptr<JToken> move_out() override { return std::make_unique<JObject>(std::move(*this)); }
-    /// Add only takes properties, so any child is one.
-    void validate(const JToken&) const override {}
+    void validate(const JToken& item, const JToken* existing) const override;
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JObject"; }
 
     friend class detail::token_loader;
@@ -679,11 +782,26 @@ private:
     /// Gives `property` a name that check_rename accepts.
     void rename(JProperty& property, std::string name);
 
-    /// Puts `property` in the place of the property at `index`.
-    void replace_property(std::size_t index, std::unique_ptr<JToken> property);
-
     std::unordered_map<std::string, JProperty*, name_hash, std::equal_to<>> index_;
 };
+
+template <json_node_source V>
+std::unique_ptr<JToken> JToken::Replace(V&& content) {
+    JContainer& parent = required_parent();
+    return parent.replace_child(parent.index_of(*this), parent.make_child(std::forward<V>(content)));
+}
+
+template <json_node_source V>
+void JToken::AddAfterSelf(V&& content) {
+    JContainer& parent = required_parent();
+    parent.insert_child(parent.index_of(*this) + 1, parent.make_child(std::forward<V>(content)));
+}
+
+template <json_node_source V>
+void JToken::AddBeforeSelf(V&& content) {
+    JContainer& parent = required_parent();
+    parent.insert_child(parent.index_of(*this), parent.make_child(std::forward<V>(content)));
+}
 
 template <detail::token_convertible T>
 T JToken::Value(std::string_view key) const {
