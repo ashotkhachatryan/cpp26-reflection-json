@@ -40,6 +40,8 @@ struct registered_type {
     /// Reads a new object from the current token. Null if the type can't be
     /// created.
     void* (*create)(JsonReader& reader, const serialization_context& context);
+    /// Reads the current token into the object at `object`.
+    void (*populate)(JsonReader& reader, void* object, const serialization_context& context);
     /// Deletes an object made by create.
     void (*destroy)(void* object);
 

@@ -50,6 +50,7 @@ add_executable(reflect_json_tests
   serialization/decimal_test.cpp
   serialization/dom_test.cpp
   serialization/extension_data_test.cpp
+  serialization/polymorphism_test.cpp
   serialization/read_errors_test.cpp
   serialization/reference_loop_test.cpp
   serialization/strict_mode_test.cpp

@@ -334,7 +334,14 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         writer.WriteValue(static_cast<std::underlying_type_t<T>>(value));
     } else if constexpr (category == type_category::nullable) {
         if (value) {
-            write_value(writer, *value, context);
+            using V = std::remove_cvref_t<decltype(*value)>;
+            if (const registered_type* type = other_type_of<V>(*value)) {
+                if constexpr (std::is_polymorphic_v<V>) {
+                    type->write(writer, dynamic_cast<const void*>(std::addressof(*value)), context);
+                }
+            } else {
+                write_value(writer, *value, context);
+            }
         } else {
             writer.WriteNull();
         }

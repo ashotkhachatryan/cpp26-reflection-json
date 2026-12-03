@@ -13,6 +13,7 @@
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/enum_names.hpp>
 #include <reflect_json/serialization/error_handling.hpp>
+#include <reflect_json/serialization/registered_types.hpp>
 #include <reflect_json/serialization/runtime_contract.hpp>
 #include <reflect_json/serialization/type_category.hpp>
 #include <reflect_json/serialization/type_name.hpp>
@@ -578,6 +579,18 @@ void end_unexpectedly(const JsonReader& reader, T& object, const char* message,
     }
 }
 
+/// The registered type of an object whose class derives from V, or null if
+/// it is a V itself or isn't registered.
+template <typename V>
+const registered_type* other_type_of(const V& value) {
+    if constexpr (std::is_polymorphic_v<V> && category_of<V> == type_category::object) {
+        if (typeid(value) != typeid(V)) {
+            return type_registry::instance().find(typeid(value));
+        }
+    }
+    return nullptr;
+}
+
 /// What the JSON had for a property of an object being read.
 enum class presence : unsigned char { none, null, value };
 
@@ -1124,7 +1137,16 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             out = T();
         } else if (out) {
             // An existing value is reused and filled in.
-            read_current(reader, *out, context);
+            if (const registered_type* type = other_type_of(*out)) {
+                if constexpr (std::is_polymorphic_v<V> && !std::is_const_v<V>) {
+                    type->populate(reader, dynamic_cast<void*>(std::addressof(*out)), context);
+                }
+            } else {
+                read_current(reader, *out, context);
+            }
+        } else if constexpr (std::is_abstract_v<V>) {
+            throw_serialization_error(reader, std::string("Could not create an instance of type ") + type_name<V> +
+                                                  ". Type is an abstract class and cannot be instantiated.");
         } else if constexpr (std::same_as<T, std::optional<V>>) {
             out.emplace(create_value<V>(reader, context));
         } else if constexpr (std::same_as<T, std::shared_ptr<V>>) {
