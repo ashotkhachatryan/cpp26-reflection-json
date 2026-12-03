@@ -31,6 +31,7 @@ add_library(reflect_json_core
   src/jtoken_compare.cpp
   src/jtoken_convert.cpp
   src/jtoken_load.cpp
+  src/jtoken_merge.cpp
   src/jtoken_reader.cpp
   src/jtoken_write.cpp
   src/jtoken_writer.cpp)

@@ -78,6 +78,34 @@ struct JsonLoadSettings {
         reflect_json::DuplicatePropertyNameHandling::Replace;
 };
 
+/// How names are compared.
+enum class StringComparison {
+    Ordinal,           ///< Exactly.
+    OrdinalIgnoreCase, ///< Ignoring the case of ASCII letters.
+};
+
+/// How arrays are merged.
+enum class MergeArrayHandling {
+    Concat = 0,  ///< The new items are added at the end.
+    Union = 1,   ///< The new items that aren't there yet are added.
+    Replace = 2, ///< The new items replace the old ones.
+    Merge = 3,   ///< Items are merged by index.
+};
+
+/// Whether a null replaces a value when merging objects.
+enum class MergeNullValueHandling {
+    Ignore = 0, ///< Nulls don't replace values.
+    Merge = 1,  ///< Nulls replace values.
+};
+
+/// How JContainer::Merge merges.
+struct JsonMergeSettings {
+    reflect_json::MergeArrayHandling MergeArrayHandling = MergeArrayHandling::Concat;
+    reflect_json::MergeNullValueHandling MergeNullValueHandling = MergeNullValueHandling::Ignore;
+    /// How the new properties are matched with the old ones.
+    StringComparison PropertyNameComparison = StringComparison::Ordinal;
+};
+
 class JContainer;
 class JToken;
 class JValue;
@@ -528,6 +556,14 @@ public:
     }
     /// Removes every child.
     void RemoveAll() { clear_children(); }
+    /// Adds the content of another container of the same type. In an
+    /// object, new properties are added, and values that are containers of
+    /// the same type in both are merged; other values are replaced, unless
+    /// the new one is null. In an array, items are added or merged as the
+    /// settings say. A property takes the other's value unless it is null.
+    /// Content of another type is ignored.
+    void Merge(const JToken& content, const JsonMergeSettings& settings = {});
+
     /// Replaces every child with one.
     template <json_node_source V>
     void ReplaceAll(V&& content) {
@@ -577,6 +613,8 @@ protected:
     virtual std::unique_ptr<JToken> remove_child(std::size_t index);
     /// Removes every child.
     virtual void clear_children();
+    /// Merges content that isn't in this tree.
+    virtual void merge(const JToken& content, const JsonMergeSettings& settings) = 0;
     /// Throws std::invalid_argument if `item` can't be a child here, in
     /// the place of `existing` (null when adding; `item` itself when it
     /// replaces every child).
@@ -656,6 +694,7 @@ private:
     void insert_child(std::size_t index, std::unique_ptr<JToken> item) override;
     std::unique_ptr<JToken> remove_child(std::size_t index) override;
     void clear_children() override;
+    void merge(const JToken& content, const JsonMergeSettings& settings) override;
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JProperty"; }
 
     std::string name_;
@@ -720,6 +759,7 @@ public:
 private:
     [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JArray>(*this); }
     [[nodiscard]] std::unique_ptr<JToken> move_out() override { return std::make_unique<JArray>(std::move(*this)); }
+    void merge(const JToken& content, const JsonMergeSettings& settings) override;
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JArray"; }
     /// Throws std::out_of_range unless `index` is below `limit`.
     void check_index(std::size_t index, std::size_t limit) const;
@@ -780,10 +820,16 @@ public:
     /// The property with this name (matched exactly), or null.
     [[nodiscard]] JProperty* Property(std::string_view name) noexcept;
     [[nodiscard]] const JProperty* Property(std::string_view name) const noexcept;
+    /// The property with exactly this name, or else, ignoring case, the
+    /// first one that matches; or null.
+    [[nodiscard]] JProperty* Property(std::string_view name, StringComparison comparison) noexcept;
+    [[nodiscard]] const JProperty* Property(std::string_view name, StringComparison comparison) const noexcept;
 
     /// The value of the property with this name, or null.
     [[nodiscard]] JToken* GetValue(std::string_view name) noexcept;
     [[nodiscard]] const JToken* GetValue(std::string_view name) const noexcept;
+    [[nodiscard]] JToken* GetValue(std::string_view name, StringComparison comparison) noexcept;
+    [[nodiscard]] const JToken* GetValue(std::string_view name, StringComparison comparison) const noexcept;
 
     /// Whether there is a property with this name.
     [[nodiscard]] bool ContainsKey(std::string_view name) const noexcept { return Property(name) != nullptr; }
@@ -810,6 +856,7 @@ private:
     [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JObject>(*this); }
     [[nodiscard]] std::unique_ptr<JToken> move_out() override { return std::make_unique<JObject>(std::move(*this)); }
     void validate(const JToken& item, const JToken* existing) const override;
+    void merge(const JToken& content, const JsonMergeSettings& settings) override;
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JObject"; }
 
     friend class detail::token_loader;

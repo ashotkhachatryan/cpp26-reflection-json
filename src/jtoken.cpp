@@ -552,6 +552,34 @@ const JProperty* JObject::Property(std::string_view name) const noexcept {
     return found == index_.end() ? nullptr : found->second;
 }
 
+JProperty* JObject::Property(std::string_view name, StringComparison comparison) noexcept {
+    return const_cast<JProperty*>(std::as_const(*this).Property(name, comparison));
+}
+
+const JProperty* JObject::Property(std::string_view name, StringComparison comparison) const noexcept {
+    const JProperty* exact = Property(name);
+    if (exact != nullptr || comparison == StringComparison::Ordinal) {
+        return exact;
+    }
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    for (const JProperty& property : Properties()) {
+        if (std::ranges::equal(property.Name(), name, {}, lower, lower)) {
+            return &property;
+        }
+    }
+    return nullptr;
+}
+
+JToken* JObject::GetValue(std::string_view name, StringComparison comparison) noexcept {
+    JProperty* property = Property(name, comparison);
+    return property == nullptr ? nullptr : &property->Value();
+}
+
+const JToken* JObject::GetValue(std::string_view name, StringComparison comparison) const noexcept {
+    const JProperty* property = Property(name, comparison);
+    return property == nullptr ? nullptr : &property->Value();
+}
+
 JToken* JObject::GetValue(std::string_view name) noexcept {
     JProperty* property = Property(name);
     return property == nullptr ? nullptr : &property->Value();
