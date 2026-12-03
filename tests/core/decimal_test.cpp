@@ -63,3 +63,16 @@ TEST_CASE("text that isn't a decimal throws", "[decimal]") {
     CHECK_THROWS_AS(Decimal::Parse(std::string(300, '1') + "." + std::string(300, '1')), std::out_of_range);
     CHECK(Decimal::Parse("1e399").ToString().size() == 400);
 }
+
+TEST_CASE("decimals round to the nearest integer, ties to even", "[decimal]") {
+    const auto round = [](const char* text) { return Decimal::Parse(text).Round().ToString(); };
+    CHECK(round("12") == "12");
+    CHECK(round("1.5") == "2");
+    CHECK(round("2.5") == "2");
+    CHECK(round("2.500") == "2");
+    CHECK(round("2.501") == "3");
+    CHECK(round("2.49") == "2");
+    CHECK(round("99.6") == "100");
+    CHECK(round("-9.5") == "-10");
+    CHECK(round("-0.4") == "0");
+}

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/decimal.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -21,7 +22,7 @@ class JToken;
 
 /// The way a type is written to and read from JSON.
 enum class type_category {
-    primitive,  ///< bool, integers, floating point, BigInteger: a JSON literal or number.
+    primitive,  ///< bool, integers, floating point, BigInteger, Decimal: a JSON literal or number.
     string,     ///< std::string, std::string_view, C strings and char: a JSON string.
     bytes,      ///< std::vector<std::uint8_t> and std::vector<std::byte>: a base64 string.
     enumeration,///< An enum: its underlying integer by default.
@@ -68,9 +69,9 @@ concept is_char_type = std::same_as<T, char> || std::same_as<T, char8_t>;
 
 } // namespace detail
 
-/// bool, any integer but the character types, floating point and BigInteger.
+/// bool, any integer but the character types, floating point, BigInteger and Decimal.
 template <typename T>
-concept json_primitive = std::same_as<T, bool> || std::same_as<T, BigInteger> ||
+concept json_primitive = std::same_as<T, bool> || std::same_as<T, BigInteger> || std::same_as<T, Decimal> ||
                          std::floating_point<T> ||
                          (std::integral<T> && !detail::is_char_type<T> && !std::same_as<T, wchar_t> &&
                           !std::same_as<T, char16_t> && !std::same_as<T, char32_t>);

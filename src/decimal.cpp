@@ -110,6 +110,31 @@ int Decimal::Sign() const noexcept {
     return text_.find_first_not_of("0.") == std::string::npos ? 0 : 1;
 }
 
+Decimal Decimal::Round() const {
+    const std::size_t point = text_.find('.');
+    if (point == std::string::npos) {
+        return *this;
+    }
+    std::string whole = text_.substr(0, point);
+    const std::string_view fraction = std::string_view(text_).substr(point + 1);
+    const bool odd = (whole.back() - '0') % 2 == 1;
+    const bool above_half = fraction.front() > '5' ||
+                            (fraction.front() == '5' && fraction.find_first_not_of('0', 1) != std::string_view::npos);
+    if (above_half || (fraction.front() == '5' && odd)) {
+        std::size_t i = whole.size();
+        const std::size_t first = whole.front() == '-' ? 1 : 0;
+        while (i > first && whole[i - 1] == '9') {
+            whole[--i] = '0';
+        }
+        if (i == first) {
+            whole.insert(first, 1, '1');
+        } else {
+            ++whole[i - 1];
+        }
+    }
+    return Parse(whole);
+}
+
 double Decimal::ToDouble() const noexcept { return detail::to_double(text_); }
 
 std::string_view Decimal::significant() const noexcept {

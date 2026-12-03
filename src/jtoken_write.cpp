@@ -62,7 +62,7 @@ std::string JValue::ToString() const {
                 return held ? "True" : "False";
             } else if constexpr (std::same_as<H, std::int64_t> || std::same_as<H, std::uint64_t>) {
                 return std::to_string(held);
-            } else if constexpr (std::same_as<H, BigInteger>) {
+            } else if constexpr (std::same_as<H, BigInteger> || std::same_as<H, Decimal>) {
                 return held.ToString();
             } else if constexpr (std::same_as<H, double>) {
                 return detail::format_double(held, false);

@@ -59,7 +59,7 @@ std::optional<std::string> primitive_text(const TokenValue& value) {
                 return v ? "true" : "false";
             } else if constexpr (std::is_same_v<V, std::int64_t> || std::is_same_v<V, std::uint64_t>) {
                 return std::to_string(v);
-            } else if constexpr (std::is_same_v<V, BigInteger>) {
+            } else if constexpr (std::is_same_v<V, BigInteger> || std::is_same_v<V, Decimal>) {
                 return v.ToString();
             } else if constexpr (std::is_same_v<V, double>) {
                 if (std::isnan(v)) {
@@ -80,7 +80,7 @@ std::optional<std::string> primitive_text(const TokenValue& value) {
 bool is_zero(const TokenValue& value) {
     return std::visit(
         []<typename V>(const V& v) {
-            if constexpr (std::is_same_v<V, BigInteger>) {
+            if constexpr (std::is_same_v<V, BigInteger> || std::is_same_v<V, Decimal>) {
                 return v.Sign() == 0;
             } else if constexpr (std::is_arithmetic_v<V>) {
                 return v == 0;
@@ -108,6 +108,12 @@ std::optional<std::int64_t> integer_in_range(const TokenValue& value, std::int64
                     return std::nullopt;
                 }
                 return static_cast<std::int64_t>(rounded);
+            } else if constexpr (std::is_same_v<V, Decimal>) {
+                const std::string text = v.Round().ToString();
+                std::int64_t integer = 0;
+                const auto error = std::from_chars(text.data(), text.data() + text.size(), integer).ec;
+                return error == std::errc{} && integer >= min && integer <= max ? std::optional(integer)
+                                                                                : std::nullopt;
             } else {
                 return std::nullopt; // a BigInteger is always outside 64 bits
             }
@@ -140,6 +146,23 @@ bool equals_ignoring_case(std::string_view text, std::string_view lower) {
     return true;
 }
 
+// `text` without thousands separators: commas after a digit, before the
+// decimal point or exponent.
+std::string without_thousands_separators(std::string_view text) {
+    std::string number;
+    bool in_integer_part = true;
+    for (const char c : text) {
+        if (c == '.' || c == 'e' || c == 'E') {
+            in_integer_part = false;
+        }
+        if (c == ',' && in_integer_part && !number.empty() && number.back() >= '0' && number.back() <= '9') {
+            continue;
+        }
+        number += c;
+    }
+    return number;
+}
+
 // Parses trimmed text as a double: an optional sign, then NaN or Infinity in
 // any case, or digits with thousands separators before an optional decimal
 // point and exponent.
@@ -157,19 +180,7 @@ std::optional<double> parse_double(std::string_view text) {
     if (text.empty() || !(text.front() == '.' || (text.front() >= '0' && text.front() <= '9'))) {
         return std::nullopt;
     }
-    // Drop thousands separators: commas after a digit, before the decimal
-    // point or exponent.
-    std::string number;
-    bool in_integer_part = true;
-    for (const char c : text) {
-        if (c == '.' || c == 'e' || c == 'E') {
-            in_integer_part = false;
-        }
-        if (c == ',' && in_integer_part && !number.empty()) {
-            continue;
-        }
-        number += c;
-    }
+    const std::string number = without_thousands_separators(text);
     double value = 0;
     const char* const last = number.data() + number.size();
     const auto [end, error] = std::from_chars(number.data(), last, value);
@@ -188,6 +199,8 @@ double to_double(const TokenValue& value) {
         []<typename V>(const V& v) -> double {
             if constexpr (std::is_same_v<V, BigInteger>) {
                 return detail::to_double(v.ToString());
+            } else if constexpr (std::is_same_v<V, Decimal>) {
+                return v.ToDouble();
             } else if constexpr (std::is_arithmetic_v<V>) {
                 return static_cast<double>(v);
             } else {
@@ -348,6 +361,50 @@ std::optional<double> JsonReader::read_double_string() {
         throw CreateException(std::format("Could not convert string to double: {}.", text));
     }
     SetToken(JsonToken::Float, *value, false);
+    return value;
+}
+
+std::optional<Decimal> JsonReader::ReadAsDecimal() {
+    const JsonToken token = ReadContentToken();
+    switch (token) {
+    case JsonToken::None:
+    case JsonToken::Null:
+    case JsonToken::EndArray:
+    case JsonToken::EndObject: return std::nullopt;
+    case JsonToken::String: return read_decimal_string();
+    case JsonToken::Integer:
+    case JsonToken::Float: {
+        if (const auto* held = std::get_if<Decimal>(&value_)) {
+            return *held;
+        }
+        const std::string text = *primitive_text(value_);
+        Decimal value;
+        try {
+            value = Decimal::Parse(text);
+        } catch (const std::logic_error&) { // NaN, an infinity, or too long
+            throw CreateException(std::format("Could not convert to decimal: {}.", text));
+        }
+        SetToken(JsonToken::Float, value, false);
+        return value;
+    }
+    default:
+        throw CreateException(std::format("Error reading decimal. Unexpected token: {}.", token));
+    }
+}
+
+std::optional<Decimal> JsonReader::read_decimal_string() {
+    const std::string text = std::get<std::string>(value_);
+    if (text.empty()) {
+        SetToken(JsonToken::Null, {}, false);
+        return std::nullopt;
+    }
+    Decimal value;
+    try {
+        value = Decimal::Parse(without_thousands_separators(trim(text)));
+    } catch (const std::logic_error&) {
+        throw CreateException(std::format("Could not convert string to decimal: {}.", text));
+    }
+    SetToken(JsonToken::Float, value, false);
     return value;
 }
 

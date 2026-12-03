@@ -134,6 +134,11 @@ void JTokenWriter::WriteValue(std::string_view value) {
     add_value(JValue(value));
 }
 
+void JTokenWriter::WriteValue(const Decimal& value) {
+    JsonWriter::WriteValue(value);
+    add_value(JValue(value));
+}
+
 void JTokenWriter::WriteValue(const BigInteger& value) {
     JsonWriter::WriteValue(value);
     add_value(JValue(value));

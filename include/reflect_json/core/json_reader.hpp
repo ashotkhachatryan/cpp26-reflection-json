@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/decimal.hpp>
 #include <reflect_json/core/detail/json_position.hpp>
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_token.hpp>
@@ -22,14 +23,20 @@ namespace reflect_json {
 /// - `bool`: `Boolean`;
 /// - `std::int64_t`, `std::uint64_t` above `INT64_MAX`, or BigInteger
 ///   outside 64 bits: `Integer`;
-/// - `double`: `Float`;
+/// - `double`, or Decimal when reading exact decimals: `Float`;
 /// - `std::string` (UTF-8): `String`, `PropertyName`, `Comment`, `Raw`, and the
 ///   name of a `StartConstructor`;
 /// - `std::vector<std::uint8_t>`: `Bytes`.
 ///
-/// Dates and exact decimals are added by later steps.
+/// Dates are added by a later step.
 using TokenValue = std::variant<std::monostate, bool, std::int64_t, std::uint64_t, BigInteger, double,
-                                std::string, std::vector<std::uint8_t>>;
+                                std::string, std::vector<std::uint8_t>, Decimal>;
+
+/// What a number with a decimal point or an exponent is read as.
+enum class FloatParseHandling {
+    Double = 0,  ///< The nearest double.
+    Decimal = 1, ///< A Decimal, with every digit. NaN and the infinities are errors.
+};
 
 /// Reads JSON one token at a time, forward only.
 ///
@@ -117,6 +124,16 @@ public:
     /// JsonReaderException.
     virtual std::optional<double> ReadAsDouble();
 
+    /// Reads the next value as an exact decimal.
+    ///
+    /// Comments are skipped. Any finite number gives its value. A string is
+    /// parsed as ReadAsDouble() does, without NaN and the infinities; an
+    /// empty string gives no value and becomes a Null token. The current
+    /// token becomes a Float holding a Decimal. Null, the end of an array or
+    /// object and the end of the input give no value. Any other string or
+    /// token throws JsonReaderException.
+    virtual std::optional<Decimal> ReadAsDecimal();
+
     /// Reads the next value as bytes.
     ///
     /// Comments are skipped. A string is decoded as base64 (whitespace is
@@ -148,6 +165,11 @@ public:
     /// The quote character of the last string or property name read, or
     /// `'\0'` before the first one.
     [[nodiscard]] char QuoteChar() const noexcept { return quote_char_; }
+
+    /// What numbers with a decimal point or an exponent are read as. The
+    /// default is FloatParseHandling::Double.
+    [[nodiscard]] reflect_json::FloatParseHandling FloatParseHandling() const noexcept { return float_parse_handling_; }
+    void FloatParseHandling(reflect_json::FloatParseHandling value) noexcept { float_parse_handling_ = value; }
 
     /// The most nested containers allowed before Read() throws a
     /// JsonReaderException, or no limit. The default is 64.
@@ -210,6 +232,7 @@ private:
     std::optional<std::int64_t> read_as_integer(std::int64_t min, std::int64_t max);
     std::optional<std::int64_t> read_integer_string(std::int64_t min, std::int64_t max);
     std::optional<double> read_double_string();
+    std::optional<Decimal> read_decimal_string();
     std::vector<std::uint8_t> read_bytes_string();
     std::vector<std::uint8_t> read_array_into_bytes();
     void read_into_wrapped_bytes_object();
@@ -228,6 +251,7 @@ private:
     std::vector<detail::json_position> stack_;
     std::optional<int> max_depth_ = 64;
     bool has_exceeded_max_depth_ = false;
+    reflect_json::FloatParseHandling float_parse_handling_ = reflect_json::FloatParseHandling::Double;
     bool support_multiple_content_ = false;
     char quote_char_ = '\0';
 };

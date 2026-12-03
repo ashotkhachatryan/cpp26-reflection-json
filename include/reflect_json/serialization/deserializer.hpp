@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/decimal.hpp>
 #include <reflect_json/core/detail/float_format.hpp>
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_reader.hpp>
@@ -145,7 +146,7 @@ inline std::string describe_current_value(const JsonReader& reader) {
                 return v ? "True" : "False";
             } else if constexpr (std::same_as<V, double>) {
                 return format_double(v, false);
-            } else if constexpr (std::same_as<V, BigInteger>) {
+            } else if constexpr (std::same_as<V, BigInteger> || std::same_as<V, Decimal>) {
                 return v.ToString();
             } else if constexpr (std::same_as<V, std::vector<std::uint8_t>>) {
                 return "System.Byte[]";
@@ -230,6 +231,8 @@ bool advance_for(JsonReader& reader, const serialization_context& context) {
             (void)reader.ReadAsInt64();
         } else if constexpr (std::floating_point<T>) {
             (void)reader.ReadAsDouble();
+        } else if constexpr (std::same_as<T, Decimal>) {
+            (void)reader.ReadAsDecimal();
         } else if constexpr (category == type_category::bytes) {
             (void)reader.ReadAsBytes();
         } else {
@@ -957,6 +960,23 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
                 out = static_cast<T>(*i);
             } else if (const auto* u = std::get_if<std::uint64_t>(&value)) {
                 out = static_cast<T>(*u);
+            } else if (const auto* decimal = std::get_if<Decimal>(&value)) {
+                out = static_cast<T>(decimal->ToDouble());
+            } else {
+                throw_conversion_error<T>(reader);
+            }
+        } else if constexpr (std::same_as<T, Decimal>) {
+            // A Decimal, or another number or text when the token was read
+            // as it is.
+            if (const auto* decimal = std::get_if<Decimal>(&reader.Value())) {
+                out = *decimal;
+            } else if (token == JsonToken::Integer || token == JsonToken::Float || token == JsonToken::String) {
+                const auto* text = std::get_if<std::string>(&reader.Value());
+                try {
+                    out = Decimal::Parse(text != nullptr ? *text : describe_current_value(reader));
+                } catch (const std::logic_error&) {
+                    throw_conversion_error<T>(reader);
+                }
             } else {
                 throw_conversion_error<T>(reader);
             }

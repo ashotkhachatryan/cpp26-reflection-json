@@ -1,6 +1,7 @@
 // Settings for a whole serialization call.
 #pragma once
 
+#include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
 #include <reflect_json/serialization/setting.hpp>
 #include <reflect_json/serialization/json_converter.hpp>
@@ -44,6 +45,10 @@ struct JsonSerializerSettings {
     /// What happens to a JSON property that matches no member. Unset means
     /// MissingMemberHandling::Ignore. A class's JsonObject setting wins.
     std::optional<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
+
+    /// What numbers with a decimal point or an exponent are read as where
+    /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
+    std::optional<reflect_json::FloatParseHandling> FloatParseHandling = {};
 
     /// Whether JSON text must follow RFC 8259: no comments, single quotes,
     /// trailing commas and so on (see JsonTextReader). Unset means false.

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/decimal.hpp>
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
 
@@ -149,6 +150,7 @@ template <> inline constexpr const char* conversion_name<double> = "double";
 [[nodiscard]] char token_to_char(const JToken& token);
 [[nodiscard]] std::string token_to_string(const JToken& token);
 [[nodiscard]] BigInteger token_to_big_integer(const JToken& token);
+[[nodiscard]] Decimal token_to_decimal(const JToken& token);
 [[nodiscard]] std::vector<std::uint8_t> token_to_bytes(const JToken& token);
 /// Whether the node (or a property's value) is null or undefined.
 [[nodiscard]] bool token_is_null(const JToken& token) noexcept;
@@ -161,7 +163,7 @@ concept token_convertible = requires(const JToken& token) {
 } // namespace detail
 
 /// Types a JValue can be made from: bool, integers, floating point,
-/// BigInteger, strings, a char, byte vectors and nullptr.
+/// BigInteger, Decimal, strings, a char, byte vectors and nullptr.
 template <typename T>
 concept json_value_source =
     !std::derived_from<std::remove_cvref_t<T>, JToken> && std::constructible_from<JValue, T> &&
@@ -268,7 +270,7 @@ public:
     [[nodiscard]] const JToken& operator[](std::size_t index) const;
 
     /// The node's value as a T: bool, a character, an integer, float or
-    /// double, std::string, BigInteger, bytes (std::vector<std::uint8_t>),
+    /// double, std::string, BigInteger, Decimal, bytes (std::vector<std::uint8_t>),
     /// or std::optional of one of these, which is empty for null. For a
     /// property, its value's.
     ///
@@ -422,7 +424,7 @@ private:
 /// told apart by the JValue's Type().
 using JValueData =
     std::variant<std::monostate, bool, std::int64_t, std::uint64_t, BigInteger, double, std::string,
-                 std::vector<std::uint8_t>>;
+                 std::vector<std::uint8_t>, Decimal>;
 
 class JValue;
 
@@ -450,6 +452,7 @@ public:
     }
     JValue(double value) noexcept : type_(JTokenType::Float), value_(value) {}
     JValue(float value) noexcept : type_(JTokenType::Float), value_(static_cast<double>(value)) {}
+    JValue(Decimal value) : type_(JTokenType::Float), value_(std::move(value)) {}
     JValue(BigInteger value) : type_(JTokenType::Integer), value_(std::move(value)) {}
     JValue(std::string value) noexcept : type_(JTokenType::String), value_(std::move(value)) {}
     JValue(std::string_view value) : type_(JTokenType::String), value_(std::string(value)) {}
@@ -986,6 +989,11 @@ struct token_conversion<T> {
 template <>
 struct token_conversion<std::string> {
     static std::string from(const JToken& token) { return token_to_string(token); }
+};
+
+template <>
+struct token_conversion<Decimal> {
+    static Decimal from(const JToken& token) { return token_to_decimal(token); }
 };
 
 template <>

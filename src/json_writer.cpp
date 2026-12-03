@@ -114,6 +114,7 @@ void JsonWriter::WriteValue(std::optional<float> value) {
 }
 
 void JsonWriter::WriteValue(std::string_view) { InternalWriteValue(JsonToken::String); }
+void JsonWriter::WriteValue(const Decimal&) { InternalWriteValue(JsonToken::Float); }
 void JsonWriter::WriteValue(const BigInteger&) { InternalWriteValue(JsonToken::Integer); }
 void JsonWriter::WriteValue(std::span<const std::uint8_t>) { InternalWriteValue(JsonToken::Bytes); }
 
@@ -145,6 +146,8 @@ void JsonWriter::WriteToken(JsonToken token, const TokenValue& value) {
             WriteValue(static_cast<double>(*i));
         } else if (const auto* u = std::get_if<std::uint64_t>(&value)) {
             WriteValue(static_cast<double>(*u));
+        } else if (const auto* decimal = std::get_if<Decimal>(&value)) {
+            WriteValue(*decimal);
         } else {
             WriteValue(value_as<double>(value, token));
         }

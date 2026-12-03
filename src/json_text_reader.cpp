@@ -285,7 +285,8 @@ bool JsonTextReader::parse_value() {
             return true;
         case 't':
         case 'f':
-            if (reading_integer() || read_type_ == read_type::as_double || read_type_ == read_type::as_bytes) {
+            if (reading_integer() || read_type_ == read_type::as_double || read_type_ == read_type::as_decimal ||
+                read_type_ == read_type::as_bytes) {
                 throw_unexpected_character_in_typed_read();
             }
             if (c == 't') {
@@ -467,7 +468,7 @@ bool JsonTextReader::parse_post_value() {
 bool JsonTextReader::parse_lenient_value(char first) {
     const bool plain = read_type_ == read_type::read;
     const bool number = plain || reading_integer() || read_type_ == read_type::as_double ||
-                        read_type_ == read_type::as_string;
+                        read_type_ == read_type::as_decimal || read_type_ == read_type::as_string;
     switch (first) {
     case '\'': parse_string('\''); return true;
     case '/': parse_comment(); return true;
@@ -592,11 +593,11 @@ void JsonTextReader::append_character(std::string& out) {
 void JsonTextReader::parse_special_number(std::string_view literal, double value) {
     const std::string error = std::format("Error parsing {} value.", literal);
     match_literal(literal, error);
-    if (reading_integer()) {
-        throw CreateException(std::format("Cannot read {} value.", literal));
-    }
     if (read_type_ == read_type::as_string) {
         SetToken(JsonToken::String, std::string(literal));
+    } else if (reading_integer() || read_type_ == read_type::as_decimal ||
+               FloatParseHandling() == reflect_json::FloatParseHandling::Decimal) {
+        throw CreateException(std::format("Cannot read {} value.", literal));
     } else {
         SetToken(JsonToken::Float, value);
     }
@@ -695,6 +696,18 @@ void JsonTextReader::parse_number() {
         return;
     }
 
+    if (read_type_ == read_type::as_decimal ||
+        (kind == number_kind::floating && FloatParseHandling() == reflect_json::FloatParseHandling::Decimal)) {
+        Decimal value;
+        try {
+            value = Decimal::Parse(number);
+        } catch (const std::out_of_range&) {
+            throw_invalid_number(std::format("Input string '{}' is not a valid decimal.", number));
+        }
+        SetToken(JsonToken::Float, std::move(value));
+        return;
+    }
+
     const char* const first = number.data();
     const char* const last = first + number.size();
     if (kind == number_kind::floating) {
@@ -734,6 +747,7 @@ void JsonTextReader::parse_other_base(std::string_view number) {
     switch (read_type_) {
     case read_type::as_string: SetToken(JsonToken::String, std::string(number)); break;
     case read_type::as_double: SetToken(JsonToken::Float, static_cast<double>(value)); break;
+    case read_type::as_decimal: SetToken(JsonToken::Float, Decimal::Parse(std::to_string(value))); break;
     default: SetToken(JsonToken::Integer, value); break;
     }
 }
@@ -741,6 +755,9 @@ void JsonTextReader::parse_other_base(std::string_view number) {
 std::string_view JsonTextReader::number_type_name() const noexcept {
     if (reading_integer()) {
         return "integer";
+    }
+    if (read_type_ == read_type::as_decimal) {
+        return "decimal";
     }
     return read_type_ == read_type::as_double ? "double" : "number";
 }
@@ -964,6 +981,12 @@ std::optional<double> JsonTextReader::ReadAsDouble() {
     read_type_ = read_type::as_double;
     const read_type_scope scope{read_type_};
     return JsonReader::ReadAsDouble();
+}
+
+std::optional<Decimal> JsonTextReader::ReadAsDecimal() {
+    read_type_ = read_type::as_decimal;
+    const read_type_scope scope{read_type_};
+    return JsonReader::ReadAsDecimal();
 }
 
 std::optional<std::vector<std::uint8_t>> JsonTextReader::ReadAsBytes() {

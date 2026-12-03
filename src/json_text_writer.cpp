@@ -245,6 +245,14 @@ void JsonTextWriter::WriteValue(std::string_view value) {
     write_escaped(value);
 }
 
+void JsonTextWriter::WriteValue(const Decimal& value) {
+    JsonWriter::WriteValue(value);
+    write(value.ToString());
+    if (!value.ToString().contains('.')) {
+        write(".0");
+    }
+}
+
 void JsonTextWriter::WriteValue(const BigInteger& value) {
     JsonWriter::WriteValue(value);
     write(value.ToString());

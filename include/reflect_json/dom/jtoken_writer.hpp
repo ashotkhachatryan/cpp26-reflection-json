@@ -56,6 +56,7 @@ public:
     void WriteValue(double value) override;
     void WriteValue(std::string_view value) override;
     void WriteValue(const BigInteger& value) override;
+    void WriteValue(const Decimal& value) override;
     void WriteValue(std::span<const std::uint8_t> value) override;
 
 protected:

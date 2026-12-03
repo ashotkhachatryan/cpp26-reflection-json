@@ -34,6 +34,9 @@ public:
     /// -1 for a negative value, 0 for zero, 1 for a positive value.
     [[nodiscard]] int Sign() const noexcept;
 
+    /// The nearest integer, ties to even.
+    [[nodiscard]] Decimal Round() const;
+
     /// The nearest double.
     [[nodiscard]] double ToDouble() const noexcept;
 

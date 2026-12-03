@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/core/big_integer.hpp>
+#include <reflect_json/core/decimal.hpp>
 #include <reflect_json/core/detail/json_position.hpp>
 #include <reflect_json/core/exceptions.hpp>
 #include <reflect_json/core/json_reader.hpp>
@@ -127,6 +128,8 @@ public:
     virtual void WriteValue(std::string_view value);
     /// Writes an integer of any size.
     virtual void WriteValue(const BigInteger& value);
+    /// Writes an exact decimal, with a decimal point: 1 as `1.0`.
+    virtual void WriteValue(const Decimal& value);
     /// Writes bytes, as base64 in JSON text.
     virtual void WriteValue(std::span<const std::uint8_t> value);
 

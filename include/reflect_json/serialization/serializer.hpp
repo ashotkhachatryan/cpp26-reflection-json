@@ -285,6 +285,14 @@ public:
         max_depth_ = value;
     }
 
+    /// The FloatParseHandling given to the reader while reading, if set.
+    [[nodiscard]] std::optional<reflect_json::FloatParseHandling> FloatParseHandling() const noexcept {
+        return float_parse_handling_;
+    }
+    void FloatParseHandling(std::optional<reflect_json::FloatParseHandling> value) noexcept {
+        float_parse_handling_ = value;
+    }
+
     /// Whether null values are written, and read into members. The default
     /// is NullValueHandling::Include; a member's JsonProperty setting wins.
     [[nodiscard]] reflect_json::NullValueHandling NullValueHandling() const noexcept { return null_value_handling_; }
@@ -324,7 +332,7 @@ public:
     /// throws JsonSerializationException.
     template <typename T>
     [[nodiscard]] T Deserialize(JsonReader& reader) const {
-        const max_depth_scope scope(reader, max_depth_);
+        const reader_scope scope(reader, *this);
         T result = deserialize_value<T>(reader);
         if (CheckAdditionalContent()) {
             detail::check_additional_content(reader);
@@ -339,7 +347,7 @@ public:
     /// JsonSerializationException for any other JSON or type.
     template <typename T>
     void Populate(JsonReader& reader, T& target) const {
-        const max_depth_scope scope(reader, max_depth_);
+        const reader_scope scope(reader, *this);
         populate_value(reader, target);
     }
 
@@ -363,27 +371,30 @@ public:
 private:
     friend class JsonConvert;
 
-    /// Gives the reader the serializer's MaxDepth, if set, for one call.
-    class max_depth_scope {
+    /// Gives the reader the serializer's MaxDepth and FloatParseHandling, if
+    /// set, for one call.
+    class reader_scope {
     public:
-        max_depth_scope(JsonReader& reader, const detail::setting<std::optional<int>>& max_depth)
-            : reader_(reader), previous_(reader.MaxDepth()), changed_(max_depth.has_value) {
-            if (changed_) {
-                reader_.MaxDepth(max_depth.value);
+        reader_scope(JsonReader& reader, const JsonSerializer& serializer)
+            : reader_(reader), max_depth_(reader.MaxDepth()), float_parse_handling_(reader.FloatParseHandling()) {
+            if (serializer.max_depth_.has_value) {
+                reader_.MaxDepth(serializer.max_depth_.value);
+            }
+            if (serializer.float_parse_handling_) {
+                reader_.FloatParseHandling(*serializer.float_parse_handling_);
             }
         }
-        max_depth_scope(const max_depth_scope&) = delete;
-        max_depth_scope& operator=(const max_depth_scope&) = delete;
-        ~max_depth_scope() {
-            if (changed_) {
-                reader_.MaxDepth(previous_);
-            }
+        reader_scope(const reader_scope&) = delete;
+        reader_scope& operator=(const reader_scope&) = delete;
+        ~reader_scope() {
+            reader_.MaxDepth(max_depth_);
+            reader_.FloatParseHandling(float_parse_handling_);
         }
 
     private:
         JsonReader& reader_;
-        std::optional<int> previous_;
-        bool changed_;
+        std::optional<int> max_depth_;
+        reflect_json::FloatParseHandling float_parse_handling_;
     };
 
     /// The serializer converters get while reading: this one, but without
@@ -405,6 +416,9 @@ private:
         }
         if (settings.CheckAdditionalContent) {
             check_additional_content_ = settings.CheckAdditionalContent;
+        }
+        if (settings.FloatParseHandling) {
+            float_parse_handling_ = settings.FloatParseHandling;
         }
         if (settings.StrictMode) {
             strict_mode_ = *settings.StrictMode;
@@ -484,6 +498,7 @@ private:
     std::optional<reflect_json::Formatting> formatting_;
     detail::setting<std::optional<int>> max_depth_;
     std::optional<bool> check_additional_content_;
+    std::optional<reflect_json::FloatParseHandling> float_parse_handling_;
     bool strict_mode_ = false;
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;

@@ -45,6 +45,14 @@ std::string integer_text(const JValueData& value) {
 
 bool values_equal(const JValue& a, const JValue& b) {
     if (a.Type() == JTokenType::Float) {
+        const auto* decimal_x = std::get_if<Decimal>(&a.Value());
+        const auto* decimal_y = std::get_if<Decimal>(&b.Value());
+        if (decimal_x != nullptr && decimal_y != nullptr) {
+            return *decimal_x == *decimal_y;
+        }
+        if (decimal_x != nullptr || decimal_y != nullptr) {
+            return floats_equal(a.Value<double>(), b.Value<double>());
+        }
         const auto* x = std::get_if<double>(&a.Value());
         const auto* y = std::get_if<double>(&b.Value());
         return x != nullptr && y != nullptr && floats_equal(*x, *y);
@@ -69,6 +77,10 @@ std::size_t value_hash(const JValue& value) {
             if constexpr (std::same_as<H, double>) {
                 // Every NaN, and both zeros, are equal.
                 return std::isnan(held) ? 1 : std::hash<double>{}(held == 0 ? 0.0 : held);
+            } else if constexpr (std::same_as<H, Decimal>) {
+                // A Decimal may equal a double.
+                const double number = held.ToDouble();
+                return std::hash<double>{}(number == 0 ? 0.0 : number);
             } else if constexpr (std::same_as<H, std::string> || std::same_as<H, bool>) {
                 return std::hash<H>{}(held);
             } else if constexpr (std::same_as<H, std::vector<std::uint8_t>>) {

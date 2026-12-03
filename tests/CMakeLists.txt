@@ -2,6 +2,7 @@ add_executable(reflect_json_tests
   smoke_test.cpp
   core/big_integer_test.cpp
   core/decimal_test.cpp
+  core/exact_numbers_test.cpp
   core/exceptions_test.cpp
   core/json_position_test.cpp
   core/json_reader_skip_test.cpp
@@ -37,6 +38,7 @@ add_executable(reflect_json_tests
   converters/string_enum_converter_test.cpp
   serialization/annotations_test.cpp
   serialization/constructor_test.cpp
+  serialization/decimal_test.cpp
   serialization/dom_test.cpp
   serialization/strict_mode_test.cpp
   serialization/contract_test.cpp

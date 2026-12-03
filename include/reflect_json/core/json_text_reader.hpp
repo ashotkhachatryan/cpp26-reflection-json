@@ -103,6 +103,12 @@ public:
     /// valid double.`, and `true`, `false`, objects and arrays throw.
     std::optional<double> ReadAsDouble() override;
 
+    /// Reads the next value as an exact decimal, as
+    /// JsonReader::ReadAsDecimal() does. A number that isn't valid JSON, or
+    /// is too long, throws `Input string '...' is not a valid decimal.`, and
+    /// `true`, `false`, objects and arrays throw.
+    std::optional<Decimal> ReadAsDecimal() override;
+
     /// Reads the next value as bytes, as JsonReader::ReadAsBytes() does. A
     /// number, `true` or `false` throws as an unexpected character.
     std::optional<std::vector<std::uint8_t>> ReadAsBytes() override;
@@ -119,7 +125,7 @@ public:
 private:
     /// What the current read is for. Typed reads change how some values are
     /// parsed and where unexpected characters are reported.
-    enum class read_type { read, as_string, as_boolean, as_int32, as_int64, as_double, as_bytes };
+    enum class read_type { read, as_string, as_boolean, as_int32, as_int64, as_double, as_decimal, as_bytes };
 
     [[nodiscard]] bool reading_integer() const noexcept {
         return read_type_ == read_type::as_int32 || read_type_ == read_type::as_int64;

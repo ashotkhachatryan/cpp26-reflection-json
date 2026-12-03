@@ -60,6 +60,7 @@ public:
     void WriteValue(std::optional<float> value) override;
     void WriteValue(std::string_view value) override;
     void WriteValue(const BigInteger& value) override;
+    void WriteValue(const Decimal& value) override;
     void WriteValue(std::span<const std::uint8_t> value) override;
 
     /// How many IndentChar() characters make one level of indentation, for

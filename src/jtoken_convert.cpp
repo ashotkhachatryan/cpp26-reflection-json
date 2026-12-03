@@ -218,6 +218,8 @@ bool token_to_bool(const JToken& token) {
                 throw std::invalid_argument("String '" + held + "' was not recognized as a valid Boolean.");
             } else if constexpr (std::same_as<H, BigInteger>) {
                 return held.ToString() != "0";
+            } else if constexpr (std::same_as<H, Decimal>) {
+                return held.Sign() != 0;
             } else if constexpr (std::same_as<H, bool>) {
                 return held;
             } else if constexpr (std::same_as<H, std::int64_t> || std::same_as<H, std::uint64_t> ||
@@ -244,6 +246,8 @@ std::int64_t token_to_signed(const JToken& token, std::int64_t min, std::int64_t
                 return static_cast<std::int64_t>(held);
             } else if constexpr (std::same_as<H, BigInteger>) {
                 return parse_integer<std::int64_t>(held.ToString(), type);
+            } else if constexpr (std::same_as<H, Decimal>) {
+                return parse_integer<std::int64_t>(held.Round().ToString(), type);
             } else if constexpr (std::same_as<H, double>) {
                 return round_to<std::int64_t>(held, min, max, type);
             } else if constexpr (std::same_as<H, bool>) {
@@ -275,6 +279,11 @@ std::uint64_t token_to_unsigned(const JToken& token, std::uint64_t max, const ch
                 return held;
             } else if constexpr (std::same_as<H, BigInteger>) {
                 return parse_integer<std::uint64_t>(held.ToString(), type);
+            } else if constexpr (std::same_as<H, Decimal>) {
+                if (held.Round().Sign() < 0) {
+                    overflow(type);
+                }
+                return parse_integer<std::uint64_t>(held.Round().ToString(), type);
             } else if constexpr (std::same_as<H, double>) {
                 return round_to<std::uint64_t>(held, 0, max, type);
             } else if constexpr (std::same_as<H, bool>) {
@@ -309,6 +318,8 @@ double token_to_double(const JToken& token, const char* type) {
                 return static_cast<double>(held);
             } else if constexpr (std::same_as<H, BigInteger>) {
                 return parse_double(held.ToString());
+            } else if constexpr (std::same_as<H, Decimal>) {
+                return held.ToDouble();
             } else if constexpr (std::same_as<H, bool>) {
                 return held ? 1.0 : 0.0;
             } else if constexpr (std::same_as<H, std::string>) {
@@ -366,6 +377,8 @@ BigInteger token_to_big_integer(const JToken& token) {
                 const auto result = std::to_chars(buffer, buffer + sizeof buffer, std::trunc(held),
                                                   std::chars_format::fixed, 0);
                 return BigInteger::Parse(std::string_view(buffer, result.ptr));
+            } else if constexpr (std::same_as<H, Decimal>) {
+                return BigInteger::Parse(held.ToString().substr(0, held.ToString().find('.')));
             } else if constexpr (std::same_as<H, bool>) {
                 return BigInteger::Parse(held ? "1" : "0");
             } else if constexpr (std::same_as<H, std::string>) {
@@ -376,6 +389,44 @@ BigInteger token_to_big_integer(const JToken& token) {
                 }
             } else {
                 cannot_convert(token, "BigInteger");
+            }
+        },
+        value.Value());
+}
+
+Decimal token_to_decimal(const JToken& token) {
+    const JValue& value = value_for(token, number_types, "Decimal");
+    const auto parse = [](std::string_view text) {
+        try {
+            return Decimal::Parse(text);
+        } catch (const std::invalid_argument&) {
+            bad_format();
+        } catch (const std::out_of_range&) {
+            overflow("Decimal");
+        }
+    };
+    return std::visit(
+        [&](const auto& held) -> Decimal {
+            using H = std::decay_t<decltype(held)>;
+            if constexpr (std::same_as<H, Decimal>) {
+                return held;
+            } else if constexpr (std::same_as<H, std::int64_t> || std::same_as<H, std::uint64_t>) {
+                return Decimal::Parse(std::to_string(held));
+            } else if constexpr (std::same_as<H, BigInteger>) {
+                return parse(held.ToString());
+            } else if constexpr (std::same_as<H, double>) {
+                if (!std::isfinite(held)) {
+                    overflow("Decimal");
+                }
+                char buffer[32];
+                const auto result = std::to_chars(buffer, buffer + sizeof buffer, held);
+                return parse(std::string_view(buffer, result.ptr));
+            } else if constexpr (std::same_as<H, bool>) {
+                return Decimal::Parse(held ? "1" : "0");
+            } else if constexpr (std::same_as<H, std::string>) {
+                return parse(trim(held));
+            } else {
+                cannot_convert(token, "Decimal");
             }
         },
         value.Value());
