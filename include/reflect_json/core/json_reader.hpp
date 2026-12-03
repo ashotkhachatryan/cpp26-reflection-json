@@ -143,7 +143,7 @@ public:
     [[nodiscard]] int Depth() const noexcept;
 
     /// The path of the current token, such as `items[2].name`.
-    [[nodiscard]] std::string Path() const;
+    [[nodiscard]] virtual std::string Path() const;
 
     /// The quote character of the last string or property name read, or
     /// `'\0'` before the first one.

@@ -31,7 +31,9 @@ add_library(reflect_json_core
   src/jtoken_compare.cpp
   src/jtoken_convert.cpp
   src/jtoken_load.cpp
-  src/jtoken_write.cpp)
+  src/jtoken_reader.cpp
+  src/jtoken_write.cpp
+  src/jtoken_writer.cpp)
 add_library(reflect_json::core ALIAS reflect_json_core)
 target_include_directories(reflect_json_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

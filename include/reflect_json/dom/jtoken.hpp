@@ -574,6 +574,7 @@ protected:
 
 private:
     friend class JToken;
+    friend class JTokenWriter;
     friend class detail::token_loader;
 
     void adopt_all() noexcept;
