@@ -322,6 +322,9 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     }
     for (std::size_t i = 0; i < properties.size(); ++i) {
         end_property(reader, result, properties[i], presences[i], context, !set_by_parameter[i]);
+        if (properties[i].set_is_specified != nullptr && presences[i] != presence::none) {
+            properties[i].set_is_specified(&result);
+        }
     }
     call_callbacks<OnDeserialized>(result);
     return result;

@@ -126,6 +126,10 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
     call_callbacks<OnSerializing>(value);
     writer.WriteStartObject();
     for (const runtime_property& property : runtime_contract_of<T>().properties()) {
+        if ((property.should_serialize != nullptr && !property.should_serialize(&value)) ||
+            (property.get_is_specified != nullptr && !property.get_is_specified(&value))) {
+            continue;
+        }
         const void* address = property.address_in(&value);
         if (property.resolved_null_value_handling(context) == NullValueHandling::Ignore && property.is_null(address)) {
             continue;

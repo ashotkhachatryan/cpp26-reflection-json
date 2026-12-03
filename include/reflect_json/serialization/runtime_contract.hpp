@@ -5,6 +5,7 @@
 
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
+#include <reflect_json/serialization/conditional.hpp>
 #include <reflect_json/serialization/annotations.hpp>
 #include <reflect_json/serialization/contract.hpp>
 #include <reflect_json/serialization/settings.hpp>
@@ -68,6 +69,14 @@ struct runtime_property {
     /// Sets the member to its default value; does nothing for members that
     /// can't be read into.
     void (*set_default)(void* address) = nullptr;
+
+    /// Whether the object at `object` (not address_in) wants the member
+    /// written: its class's ShouldSerialize method. Null if it has none.
+    bool (*should_serialize)(const void* object) = nullptr;
+    /// The member's Specified flag: whether it is written, and set when it is
+    /// read. Null if it has none.
+    bool (*get_is_specified)(const void* object) = nullptr;
+    void (*set_is_specified)(void* object) = nullptr;
 
     /// The address to pass the functions for the object at `object`.
     [[nodiscard]] const void* address_in(const void* object) const noexcept {
@@ -418,6 +427,18 @@ runtime_object_contract make_runtime_contract() {
             property.is_null = &member_is_null<T, index>;
             property.equals_default = &member_equals_default<T, index>;
             property.set_default = &set_member_default<T, index>;
+        }
+        if constexpr (!conditions<T>.empty()) {
+            constexpr std::meta::info should_serialize =
+                find_condition<T>("ShouldSerialize", std::meta::identifier_of(member), "");
+            if constexpr (should_serialize != std::meta::info{}) {
+                property.should_serialize = &call_should_serialize<T, should_serialize>;
+            }
+            constexpr std::meta::info specified = find_condition<T>("", std::meta::identifier_of(member), "Specified");
+            if constexpr (specified != std::meta::info{}) {
+                property.get_is_specified = &get_specified<T, specified>;
+                property.set_is_specified = &set_specified<T, specified>;
+            }
         }
         properties.push_back(std::move(property));
     }

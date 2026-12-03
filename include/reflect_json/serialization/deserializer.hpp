@@ -629,6 +629,9 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         const auto& name = std::get<std::string>(reader.Value());
         if (const runtime_property* property = contract.find(name)) {
             property->read(reader, property->address_in(&out), *property, context);
+            if (property->set_is_specified != nullptr) {
+                property->set_is_specified(&out);
+            }
             if (track_presence) {
                 const JsonToken token = reader.TokenType();
                 presences[static_cast<std::size_t>(property - properties.data())] =
