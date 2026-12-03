@@ -1,0 +1,123 @@
+// A date and time, with what is known about its time zone.
+#pragma once
+
+#include <chrono>
+#include <optional>
+#include <ratio>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+namespace reflect_json {
+
+/// What is known about the time zone of a DateTime.
+enum class DateTimeKind {
+    Unspecified = 0, ///< Nothing: a time on some wall clock.
+    Utc = 1,         ///< UTC.
+    Local = 2,       ///< An offset from UTC.
+};
+
+/// A date and time between the years 1 and 9999, to the nanosecond: what a
+/// wall clock shows, and how that relates to UTC.
+///
+/// Two values are equal when they show the same time, with the same kind and
+/// offset.
+class DateTime {
+public:
+    /// Midnight on 0001-01-01, Unspecified.
+    DateTime() = default;
+
+    /// A time in UTC. Throws std::out_of_range outside the years 1 to 9999.
+    template <typename Duration>
+    explicit DateTime(std::chrono::sys_time<Duration> time)
+        : DateTime(std::chrono::local_time<Duration>(time.time_since_epoch()), DateTimeKind::Utc,
+                   std::chrono::minutes(0)) {}
+
+    /// A time on an unspecified wall clock. Throws std::out_of_range outside
+    /// the years 1 to 9999.
+    template <typename Duration>
+    explicit DateTime(std::chrono::local_time<Duration> time)
+        : DateTime(time, DateTimeKind::Unspecified, std::chrono::minutes(0)) {}
+
+    /// A time on a wall clock that is `offset` ahead of UTC. Throws
+    /// std::out_of_range if the time, there or in UTC, is outside the years
+    /// 1 to 9999, or if the offset is a day or more.
+    template <typename Duration>
+    DateTime(std::chrono::local_time<Duration> time, std::chrono::minutes offset)
+        : DateTime(time, DateTimeKind::Local, offset) {}
+
+    [[nodiscard]] DateTimeKind Kind() const noexcept { return kind_; }
+
+    /// How far the wall clock is ahead of UTC. Zero unless the kind is Local.
+    [[nodiscard]] std::chrono::minutes Offset() const noexcept { return offset_; }
+
+    /// The time on the wall clock, rounded down to `Duration`. Throws
+    /// std::out_of_range if it doesn't fit.
+    template <typename Duration = std::chrono::seconds>
+    [[nodiscard]] std::chrono::local_time<Duration> ToLocalTime() const {
+        return std::chrono::local_time<Duration>(convert<Duration>(seconds_.time_since_epoch()));
+    }
+
+    /// The time in UTC, rounded down to `Duration`; an Unspecified time is
+    /// taken to be in UTC. Throws std::out_of_range if it doesn't fit.
+    template <typename Duration = std::chrono::seconds>
+    [[nodiscard]] std::chrono::sys_time<Duration> ToSysTime() const {
+        return std::chrono::sys_time<Duration>(convert<Duration>(seconds_.time_since_epoch() - offset_));
+    }
+
+    /// The part of a second.
+    [[nodiscard]] std::chrono::nanoseconds Fraction() const noexcept { return fraction_; }
+
+    /// Parses ISO 8601: `2000-12-31T23:59:59`, then up to nine digits of a
+    /// second, then `Z` or an offset (`+02:00`, `+0200` or `+02`) for a time
+    /// that isn't Unspecified. The hour may be 24 at midnight. Gives no value
+    /// for any other text.
+    [[nodiscard]] static std::optional<DateTime> TryParse(std::string_view text) noexcept;
+
+    /// As TryParse(), but throws std::invalid_argument.
+    [[nodiscard]] static DateTime Parse(std::string_view text);
+
+    /// The ISO 8601 text, with as many digits of a second as needed.
+    [[nodiscard]] std::string ToString() const;
+
+    friend bool operator==(const DateTime&, const DateTime&) = default;
+
+private:
+    template <typename Duration>
+    DateTime(std::chrono::local_time<Duration> time, DateTimeKind kind, std::chrono::minutes offset)
+        : seconds_(std::chrono::floor<std::chrono::seconds>(time)),
+          fraction_(std::chrono::duration_cast<std::chrono::nanoseconds>(time - seconds_)), kind_(kind),
+          offset_(offset) {
+        if (!valid()) {
+            throw std::out_of_range("DateTime: the time is outside the years 1 to 9999, or the offset is too large.");
+        }
+    }
+
+    [[nodiscard]] bool valid() const noexcept;
+
+    /// A time since the epoch with the part of a second added.
+    template <typename Duration>
+    [[nodiscard]] Duration convert(std::chrono::seconds since_epoch) const {
+        using namespace std::chrono;
+        using rep = typename Duration::rep;
+        if constexpr (std::is_floating_point_v<rep>) {
+            return duration_cast<Duration>(since_epoch) + duration_cast<Duration>(fraction_);
+        } else if constexpr (std::ratio_less_v<typename Duration::period, std::ratio<1>>) {
+            if (since_epoch >= duration_cast<seconds>(Duration::max()) ||
+                since_epoch <= duration_cast<seconds>(Duration::min())) {
+                throw std::out_of_range("DateTime: the time doesn't fit the type.");
+            }
+            return duration_cast<Duration>(since_epoch) + floor<Duration>(fraction_);
+        } else {
+            return floor<Duration>(since_epoch);
+        }
+    }
+
+    std::chrono::local_seconds seconds_ = std::chrono::local_days(std::chrono::year(1) / 1 / 1);
+    std::chrono::nanoseconds fraction_{0};
+    DateTimeKind kind_ = DateTimeKind::Unspecified;
+    std::chrono::minutes offset_{0};
+};
+
+} // namespace reflect_json
