@@ -52,6 +52,15 @@ enum class WriteState {
     Start = 6,       ///< Nothing has been written yet, or a root value is complete.
 };
 
+class JsonWriter;
+
+namespace detail {
+
+/// The number of a writer's open containers.
+int open_containers(const JsonWriter& writer) noexcept;
+
+} // namespace detail
+
 /// Writes JSON one token at a time, forward only.
 ///
 /// This class checks that the tokens make valid JSON and keeps track of the
@@ -258,6 +267,8 @@ protected:
     void InternalWriteValue(JsonToken token);
 
 private:
+    friend int detail::open_containers(const JsonWriter& writer) noexcept;
+
     enum class state { start, property, object_start, object, array_start, array, constructor_start, constructor,
                        closed };
 
@@ -285,5 +296,7 @@ private:
     reflect_json::StringEscapeHandling string_escape_handling_ = reflect_json::StringEscapeHandling::Default;
     bool auto_complete_on_close_ = true;
 };
+
+inline int detail::open_containers(const JsonWriter& writer) noexcept { return writer.Top(); }
 
 } // namespace reflect_json

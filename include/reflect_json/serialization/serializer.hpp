@@ -124,41 +124,72 @@ void write_at(JsonWriter& writer, const void* address, const serialization_conte
     write_value(writer, *static_cast<const M*>(address), context);
 }
 
+/// handle_error() for an error while writing `value`.
+template <typename T, typename Member>
+bool handle_write_error(const JsonWriter& writer, const T& value, Member&& member,
+                        const serialization_context& context) {
+    on_error_function on_error = nullptr;
+    if constexpr (category_of<T> == type_category::object) {
+        on_error = on_error_of<const T>;
+    }
+    return handle_error(context.errors, const_cast<void*>(static_cast<const void*>(std::addressof(value))), typeid(T),
+                        on_error, std::forward<Member>(member), [&] { return writer.ContainerPath(); });
+}
+
+/// Completes the output after a value that failed: null for a property
+/// without a value, and the ends of the containers deeper than `depth`.
+inline void end_failed_value(JsonWriter& writer, int depth) {
+    if (writer.WriteState() == WriteState::Property) {
+        writer.WriteNull();
+    }
+    while (open_containers(writer) > depth) {
+        writer.WriteEnd();
+    }
+}
+
 template <typename T>
 void write_object(JsonWriter& writer, const T& value, const serialization_context& context) {
     call_callbacks<OnSerializing>(value);
     writer.WriteStartObject();
+    const int depth = open_containers(writer);
     for (const runtime_property& property : runtime_contract_of<T>().properties()) {
-        if (property.write == nullptr) {
-            continue;
-        }
-        if ((property.should_serialize != nullptr && !property.should_serialize(&value)) ||
-            (property.get_is_specified != nullptr && !property.get_is_specified(&value))) {
-            continue;
-        }
-        const void* address = property.address_in(&value);
-        if (property.resolved_null_value_handling(context) == NullValueHandling::Ignore && property.is_null(address)) {
-            continue;
-        }
-        if (has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Ignore) &&
-            property.equals_default(address)) {
-            continue;
-        }
-        if (property.required.has_value && property.is_null(address)) {
-            if (property.required.value == Required::Always) {
-                throw JsonSerializationException::Create("Cannot write a null value for property '" +
-                                                             property.property_name + "'. Property requires a value.",
-                                                         writer.ContainerPath(), std::nullopt);
+        try {
+            if (property.write == nullptr) {
+                continue;
             }
-            if (property.required.value == Required::DisallowNull) {
-                throw JsonSerializationException::Create("Cannot write a null value for property '" +
-                                                             property.property_name +
-                                                             "'. Property requires a non-null value.",
-                                                         writer.ContainerPath(), std::nullopt);
+            if ((property.should_serialize != nullptr && !property.should_serialize(&value)) ||
+                (property.get_is_specified != nullptr && !property.get_is_specified(&value))) {
+                continue;
             }
+            const void* address = property.address_in(&value);
+            if (property.resolved_null_value_handling(context) == NullValueHandling::Ignore && property.is_null(address)) {
+                continue;
+            }
+            if (has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Ignore) &&
+                property.equals_default(address)) {
+                continue;
+            }
+            if (property.required.has_value && property.is_null(address)) {
+                if (property.required.value == Required::Always) {
+                    throw JsonSerializationException::Create("Cannot write a null value for property '" +
+                                                                 property.property_name + "'. Property requires a value.",
+                                                             writer.ContainerPath(), std::nullopt);
+                }
+                if (property.required.value == Required::DisallowNull) {
+                    throw JsonSerializationException::Create("Cannot write a null value for property '" +
+                                                                 property.property_name +
+                                                                 "'. Property requires a non-null value.",
+                                                             writer.ContainerPath(), std::nullopt);
+                }
+            }
+            writer.WritePropertyName(property.property_name);
+            property.write(writer, address, context);
+        } catch (...) {
+            if (!handle_write_error(writer, value, property.property_name, context)) {
+                throw;
+            }
+            end_failed_value(writer, depth);
         }
-        writer.WritePropertyName(property.property_name);
-        property.write(writer, address, context);
     }
     if (const auto write = runtime_contract_of<T>().write_extension_data) {
         write(writer, &value, context);
@@ -255,15 +286,33 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         }
     } else if constexpr (category == type_category::sequence) {
         writer.WriteStartArray();
+        const int depth = open_containers(writer);
+        std::size_t index = 0;
         for (auto&& item : value) {
-            write_value(writer, static_cast<const std::remove_cvref_t<decltype(item)>&>(item), context);
+            try {
+                write_value(writer, static_cast<const std::remove_cvref_t<decltype(item)>&>(item), context);
+            } catch (...) {
+                if (!handle_write_error(writer, value, index, context)) {
+                    throw;
+                }
+                end_failed_value(writer, depth);
+            }
+            ++index;
         }
         writer.WriteEndArray();
     } else if constexpr (category == type_category::map) {
         writer.WriteStartObject();
+        const int depth = open_containers(writer);
         for (const auto& [key, item] : value) {
-            writer.WritePropertyName(key_to_string(key));
-            write_value(writer, item, context);
+            try {
+                writer.WritePropertyName(key_to_string(key));
+                write_value(writer, item, context);
+            } catch (...) {
+                if (!handle_write_error(writer, value, key_to_string(key), context)) {
+                    throw;
+                }
+                end_failed_value(writer, depth);
+            }
         }
         writer.WriteEndObject();
     } else if constexpr (category == type_category::tuple) {
@@ -451,9 +500,19 @@ public:
     /// Writes `value` to `writer`.
     template <typename T>
     void Serialize(JsonWriter& writer, const T& value) const {
-        const detail::serialization_context context = this->context(this);
+        detail::error_state errors{error_};
+        detail::serialization_context context = this->context(this);
+        context.errors = &errors;
         const writer_scope scope(writer, *this);
-        detail::write_value(writer, value, context);
+        const int depth = detail::open_containers(writer);
+        try {
+            detail::write_value(writer, value, context);
+        } catch (...) {
+            if (!handle_top_error(errors, [&] { return writer.Path(); })) {
+                throw;
+            }
+            detail::end_failed_value(writer, depth);
+        }
     }
 
 private:
