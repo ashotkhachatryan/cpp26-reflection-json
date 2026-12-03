@@ -311,6 +311,14 @@ public:
     /// A copy of this node and everything below it, without a parent.
     [[nodiscard]] std::unique_ptr<JToken> DeepClone() const { return clone(); }
 
+    /// Whether two trees hold the same JSON: nodes of the same types with
+    /// the same content, with objects' properties in any order. An integer
+    /// never equals a float, even 1 and 1.0; floats within a rounding error
+    /// of each other are equal, and so are two NaNs. A null pointer equals
+    /// only a null pointer.
+    [[nodiscard]] static bool DeepEquals(const JToken& a, const JToken& b);
+    [[nodiscard]] static bool DeepEquals(const JToken* a, const JToken* b);
+
     /// Whether the node knows where it was in the JSON it was loaded from.
     [[nodiscard]] bool HasLineInfo() const noexcept { return line_number_ > 0; }
     /// The 1-based line it started on, or 0.
@@ -813,6 +821,19 @@ T JToken::Value(std::string_view key) const {
     }
     return value == nullptr ? T{} : value->Value<T>();
 }
+
+/// Compares and hashes nodes by content, for unordered containers. Equal
+/// floats that aren't identical may have different hashes.
+struct JTokenEqualityComparer {
+    using is_transparent = void;
+
+    [[nodiscard]] bool Equals(const JToken& a, const JToken& b) const { return JToken::DeepEquals(a, b); }
+    [[nodiscard]] std::size_t GetHashCode(const JToken& token) const;
+
+    /// The same as Equals and GetHashCode.
+    [[nodiscard]] bool operator()(const JToken& a, const JToken& b) const { return Equals(a, b); }
+    [[nodiscard]] std::size_t operator()(const JToken& token) const { return GetHashCode(token); }
+};
 
 namespace detail {
 
