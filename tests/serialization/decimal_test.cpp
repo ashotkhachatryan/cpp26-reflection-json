@@ -143,3 +143,13 @@ TEST_CASE("a tree is built from decimals", "[decimal]") {
     CHECK(tree->ToString(Formatting::None) == "[1.20]");
     CHECK((*tree)[0].Value<Decimal>().ToString() == "1.20");
 }
+
+TEST_CASE("a decimal is a variant's number", "[decimal]") {
+    using Number = std::variant<int, Decimal>;
+    CHECK(std::get<int>(JsonConvert::DeserializeObject<Number>("3")) == 3);
+    CHECK(std::get<Decimal>(JsonConvert::DeserializeObject<Number>("1.5")).ToDouble() == 1.5);
+    using Text = std::variant<std::string, Decimal>;
+    CHECK(std::get<Decimal>(JsonConvert::DeserializeObject<Text>("3")).ToString() == "3");
+    CHECK(std::get<std::string>(JsonConvert::DeserializeObject<Text>("'3'")) == "3");
+    CHECK(JsonConvert::SerializeObject(Text(Decimal::Parse("1.50"))) == "1.50");
+}

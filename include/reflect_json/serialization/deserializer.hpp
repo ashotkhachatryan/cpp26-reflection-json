@@ -769,7 +769,8 @@ consteval json_shape shape_of() {
     } else if constexpr (std::same_as<A, bool>) {
         return json_shape::boolean;
     } else if constexpr (category == type_category::enumeration ||
-                         (category == type_category::primitive && !std::floating_point<A>)) {
+                         (category == type_category::primitive && !std::floating_point<A> &&
+                          !std::same_as<A, Decimal>)) {
         return json_shape::integer;
     } else if constexpr (category == type_category::primitive) {
         return json_shape::number;
