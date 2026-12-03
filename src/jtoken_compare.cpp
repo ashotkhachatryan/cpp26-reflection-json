@@ -108,6 +108,11 @@ bool JToken::DeepEquals(const JToken& a, const JToken& b) {
     case JTokenType::Property:
         return static_cast<const JProperty&>(a).Name() == static_cast<const JProperty&>(b).Name() &&
                DeepEquals(static_cast<const JProperty&>(a).Value(), static_cast<const JProperty&>(b).Value());
+    case JTokenType::Constructor:
+        if (static_cast<const JConstructor&>(a).Name() != static_cast<const JConstructor&>(b).Name()) {
+            return false;
+        }
+        [[fallthrough]];
     case JTokenType::Array:
         return std::ranges::equal(a.Children(), b.Children(),
                                   [](const JToken& x, const JToken& y) { return DeepEquals(x, y); });
@@ -131,8 +136,12 @@ std::size_t JTokenEqualityComparer::GetHashCode(const JToken& token) const {
         const auto& property = static_cast<const JProperty&>(token);
         return combine(std::hash<std::string>{}(property.Name()), GetHashCode(property.Value()));
     }
+    case JTokenType::Constructor:
     case JTokenType::Array: {
         std::size_t hash = type;
+        if (token.Type() == JTokenType::Constructor) {
+            hash = combine(hash, std::hash<std::string>{}(static_cast<const JConstructor&>(token).Name()));
+        }
         for (const JToken& item : token.Children()) {
             hash = combine(hash, GetHashCode(item));
         }

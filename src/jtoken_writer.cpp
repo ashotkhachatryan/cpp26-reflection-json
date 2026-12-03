@@ -46,8 +46,10 @@ void JTokenWriter::WriteStartArray() {
     add_container(std::make_unique<JArray>());
 }
 
-void JTokenWriter::WriteStartConstructor(std::string_view) {
-    throw JsonWriterException::Create("A constructor can't be written to a tree.", Path());
+void JTokenWriter::WriteStartConstructor(std::string_view name) {
+    auto constructor = std::make_unique<JConstructor>(std::string(name));
+    JsonWriter::WriteStartConstructor(name);
+    add_container(std::move(constructor));
 }
 
 void JTokenWriter::WritePropertyName(std::string_view name) {
@@ -82,7 +84,7 @@ void JTokenWriter::WriteUndefined() {
 
 void JTokenWriter::WriteComment(std::optional<std::string_view> text) {
     JsonWriter::WriteComment(text);
-    if (parent_ == nullptr ? token_ == nullptr : parent_->Type() == JTokenType::Array) {
+    if (parent_ == nullptr ? token_ == nullptr : parent_->Type() != JTokenType::Object && parent_->Type() != JTokenType::Property) {
         add_value(JValue::CreateComment(std::string(text.value_or(""))));
     }
 }

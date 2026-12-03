@@ -82,6 +82,14 @@ void JProperty::WriteTo(JsonWriter& writer) const {
     Value().WriteTo(writer);
 }
 
+void JConstructor::WriteTo(JsonWriter& writer) const {
+    writer.WriteStartConstructor(name_);
+    for (const JToken& argument : *this) {
+        argument.WriteTo(writer);
+    }
+    writer.WriteEndConstructor();
+}
+
 void JArray::WriteTo(JsonWriter& writer) const {
     writer.WriteStartArray();
     for (const JToken& item : *this) {

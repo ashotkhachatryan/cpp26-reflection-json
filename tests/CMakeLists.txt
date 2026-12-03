@@ -22,6 +22,7 @@ add_executable(reflect_json_tests
   core/json_token_test.cpp
   core/json_writer_test.cpp
   dom/jtoken_test.cpp
+  dom/jconstructor_test.cpp
   dom/jtoken_merge_test.cpp
   dom/jtoken_reader_test.cpp
   dom/jtoken_value_test.cpp

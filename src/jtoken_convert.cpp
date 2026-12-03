@@ -151,6 +151,9 @@ const JToken& JToken::operator[](std::string_view key) const {
     case JTokenType::Array:
         throw std::invalid_argument("Accessed JArray values with invalid key value: \"" + std::string(key) +
                                     "\". Int32 array index expected.");
+    case JTokenType::Constructor:
+        throw std::invalid_argument("Accessed JConstructor values with invalid key value: \"" + std::string(key) +
+                                    "\". Argument position index expected.");
     default:
         throw std::logic_error("Cannot access child value on " + std::string(class_name_of(*this)) + ".");
     }
@@ -162,10 +165,12 @@ JToken& JToken::operator[](std::size_t index) {
 
 const JToken& JToken::operator[](std::size_t index) const {
     switch (Type()) {
+    case JTokenType::Constructor:
     case JTokenType::Array: {
-        const auto& array = static_cast<const JArray&>(*this);
+        const auto& array = static_cast<const JContainer&>(*this);
         if (index >= array.Count()) {
-            throw std::out_of_range("Index " + std::to_string(index) + " is out of range for a JArray of " +
+            throw std::out_of_range("Index " + std::to_string(index) + " is out of range for a " +
+                                    std::string(class_name_of(*this)) + " of " +
                                     std::to_string(array.Count()) + " items.");
         }
         return array.begin()[static_cast<std::ptrdiff_t>(index)];

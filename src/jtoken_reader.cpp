@@ -27,7 +27,9 @@ bool JTokenReader::Read() {
         // A property has no end token.
         if (container.Type() != JTokenType::Property) {
             current_ = &container;
-            SetToken(container.Type() == JTokenType::Object ? JsonToken::EndObject : JsonToken::EndArray);
+            SetToken(container.Type() == JTokenType::Object  ? JsonToken::EndObject
+                     : container.Type() == JTokenType::Array ? JsonToken::EndArray
+                                                             : JsonToken::EndConstructor);
             return true;
         }
     }
@@ -48,6 +50,10 @@ void JTokenReader::enter(const JToken& token) {
     case JTokenType::Array:
         container();
         SetToken(JsonToken::StartArray);
+        break;
+    case JTokenType::Constructor:
+        container();
+        SetToken(JsonToken::StartConstructor, static_cast<const JConstructor&>(token).Name());
         break;
     case JTokenType::Property:
         container();

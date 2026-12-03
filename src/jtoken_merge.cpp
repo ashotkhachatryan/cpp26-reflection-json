@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <unordered_set>
+#include <utility>
 
 namespace reflect_json {
 
@@ -14,7 +15,9 @@ bool is_null(const JToken& token) noexcept {
 
 JContainer* as_container(JToken& token) noexcept {
     const JTokenType type = token.Type();
-    return type == JTokenType::Object || type == JTokenType::Array ? static_cast<JContainer*>(&token) : nullptr;
+    const bool container =
+        type == JTokenType::Object || type == JTokenType::Array || type == JTokenType::Constructor;
+    return container ? static_cast<JContainer*>(&token) : nullptr;
 }
 
 } // namespace
@@ -58,15 +61,25 @@ void JObject::merge(const JToken& content, const JsonMergeSettings& settings) {
 }
 
 void JArray::merge(const JToken& content, const JsonMergeSettings& settings) {
-    if (content.Type() != JTokenType::Array) {
-        return;
+    if (content.Type() == JTokenType::Array) {
+        merge_items(content, settings);
     }
+}
+
+void JConstructor::merge(const JToken& content, const JsonMergeSettings& settings) {
+    if (content.Type() == JTokenType::Constructor) {
+        name_ = static_cast<const JConstructor&>(content).name_;
+        merge_items(content, settings);
+    }
+}
+
+void JContainer::merge_items(const JToken& content, const JsonMergeSettings& settings) {
     switch (settings.MergeArrayHandling) {
     case MergeArrayHandling::Union: {
         const auto equal = [](const JToken* a, const JToken* b) { return DeepEquals(*a, *b); };
         const auto hash = [](const JToken* token) { return JTokenEqualityComparer{}(*token); };
         std::unordered_set<const JToken*, decltype(hash), decltype(equal)> items(Count(), hash, equal);
-        for (const JToken& item : *this) {
+        for (const JToken& item : std::as_const(*this)) {
             items.insert(&item);
         }
         for (const JToken& item : content.Children()) {
@@ -84,14 +97,14 @@ void JArray::merge(const JToken& content, const JsonMergeSettings& settings) {
             } else if (JContainer* container = as_container((*this)[index])) {
                 container->Merge(item, settings);
             } else if (item.Type() != JTokenType::Null) {
-                Item(index, item);
+                replace_child(index, take(item));
             }
             ++index;
         }
         break;
     }
     case MergeArrayHandling::Replace:
-        Clear();
+        clear_children();
         [[fallthrough]];
     case MergeArrayHandling::Concat:
         for (const JToken& item : content.Children()) {

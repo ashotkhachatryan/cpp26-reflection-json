@@ -259,9 +259,9 @@ public:
     /// std::logic_error for other nodes.
     [[nodiscard]] JToken& operator[](std::string_view key);
     [[nodiscard]] const JToken& operator[](std::string_view key) const;
-    /// An array's item. Throws std::out_of_range past the end,
-    /// std::invalid_argument for an object, and std::logic_error for other
-    /// nodes.
+    /// An array's item or a constructor's argument. Throws
+    /// std::out_of_range past the end, std::invalid_argument for an object,
+    /// and std::logic_error for other nodes.
     [[nodiscard]] JToken& operator[](std::size_t index);
     [[nodiscard]] const JToken& operator[](std::size_t index) const;
 
@@ -513,7 +513,7 @@ public:
     explicit JRaw(std::string rawJson) : JValue(JTokenType::Raw, std::move(rawJson)) {}
 };
 
-/// A node with children: JObject, JArray and JProperty.
+/// A node with children: JObject, JArray, JConstructor and JProperty.
 class JContainer : public JToken {
     using storage = std::vector<std::unique_ptr<JToken>>;
 
@@ -613,6 +613,8 @@ protected:
     virtual std::unique_ptr<JToken> remove_child(std::size_t index);
     /// Removes every child.
     virtual void clear_children();
+    /// Merges the children of an array or constructor into this one.
+    void merge_items(const JToken& content, const JsonMergeSettings& settings);
     /// Merges content that isn't in this tree.
     virtual void merge(const JToken& content, const JsonMergeSettings& settings) = 0;
     /// Throws std::invalid_argument if `item` can't be a child here, in
@@ -639,7 +641,7 @@ private:
 };
 
 /// The name of a node's class, for error messages: "JObject", "JArray",
-/// "JProperty" or "JValue".
+/// "JConstructor", "JProperty" or "JValue".
 [[nodiscard]] std::string_view class_name_of(const JToken& token) noexcept;
 
 /// A name and its value, inside a JObject.
@@ -763,6 +765,40 @@ private:
     [[nodiscard]] std::string_view class_name() const noexcept override { return "JArray"; }
     /// Throws std::out_of_range unless `index` is below `limit`.
     void check_index(std::size_t index, std::size_t limit) const;
+};
+
+/// A call of a JavaScript constructor, `new Name(1, 2)`, whose children are
+/// its arguments. Not valid JSON; the lenient reader accepts it.
+class JConstructor : public JContainer {
+public:
+    /// Throws std::invalid_argument if the name is empty.
+    explicit JConstructor(std::string name);
+    JConstructor(const JConstructor& other) = default;
+    JConstructor(JConstructor&& other) noexcept = default;
+    JConstructor& operator=(const JConstructor& other);
+    JConstructor& operator=(JConstructor&& other);
+    ~JConstructor() override = default;
+
+    [[nodiscard]] JTokenType Type() const noexcept override { return JTokenType::Constructor; }
+    void WriteTo(JsonWriter& writer) const override;
+
+    /// The constructor's name.
+    [[nodiscard]] const std::string& Name() const noexcept { return name_; }
+    void Name(std::string name) noexcept { name_ = std::move(name); }
+
+    /// Loads a constructor from `reader`, which must be on (or before) its
+    /// start. Throws JsonReaderException.
+    [[nodiscard]] static JConstructor Load(JsonReader& reader, const JsonLoadSettings& settings = {});
+
+private:
+    [[nodiscard]] std::unique_ptr<JToken> clone() const override { return std::make_unique<JConstructor>(*this); }
+    [[nodiscard]] std::unique_ptr<JToken> move_out() override {
+        return std::make_unique<JConstructor>(std::move(*this));
+    }
+    void merge(const JToken& content, const JsonMergeSettings& settings) override;
+    [[nodiscard]] std::string_view class_name() const noexcept override { return "JConstructor"; }
+
+    std::string name_;
 };
 
 /// A JSON object: properties in the order they were added, found by name.

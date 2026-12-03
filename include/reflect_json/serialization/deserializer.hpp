@@ -247,7 +247,7 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
 template <typename N>
 std::unique_ptr<N> read_node(JsonReader& reader) {
     static_assert(!std::same_as<N, JProperty> && !std::same_as<N, JContainer>,
-                  "reflect_json: only JToken, JValue, JRaw, JObject and JArray can be read");
+                  "reflect_json: only JToken, JValue, JRaw, JObject, JArray and JConstructor can be read");
     if constexpr (std::same_as<N, JRaw>) {
         std::string json;
         JsonTextWriter writer(json);
@@ -266,9 +266,10 @@ std::unique_ptr<N> read_node(JsonReader& reader) {
         if constexpr (std::same_as<N, JToken>) {
             return token;
         } else {
-            constexpr std::string_view expected = std::same_as<N, JObject>  ? "JObject"
-                                                  : std::same_as<N, JArray> ? "JArray"
-                                                                            : "JValue";
+            constexpr std::string_view expected = std::same_as<N, JObject>        ? "JObject"
+                                                  : std::same_as<N, JArray>       ? "JArray"
+                                                  : std::same_as<N, JConstructor> ? "JConstructor"
+                                                                                  : "JValue";
             if (class_name_of(*token) != expected) {
                 throw_serialization_error(reader, "Deserialized JSON type '" + std::string(class_name_of(*token)) +
                                                       "' is not compatible with expected type '" +

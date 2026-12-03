@@ -38,12 +38,12 @@ public:
     void Flush() override {}
     void WriteStartObject() override;
     void WriteStartArray() override;
-    /// Throws JsonWriterException: trees don't hold constructors.
+    /// Throws std::invalid_argument if the name is empty.
     void WriteStartConstructor(std::string_view name) override;
     void WritePropertyName(std::string_view name) override;
     void WriteNull() override;
     void WriteUndefined() override;
-    /// Adds a comment to an array; comments anywhere else are dropped,
+    /// Adds a comment to an array or constructor; comments anywhere else are dropped,
     /// except one that is the whole tree.
     void WriteComment(std::optional<std::string_view> text) override;
     void WriteRaw(std::string_view json) override;

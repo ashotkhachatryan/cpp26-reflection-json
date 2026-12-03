@@ -102,6 +102,12 @@ public:
             load_content(*array);
             return array;
         }
+        case JsonToken::StartConstructor: {
+            auto constructor = std::make_unique<JConstructor>(std::get<std::string>(reader_.Value()));
+            set_line_info(*constructor);
+            load_content(*constructor);
+            return constructor;
+        }
         case JsonToken::String:
         case JsonToken::Integer:
         case JsonToken::Float:
@@ -178,7 +184,14 @@ private:
             add(parent, std::move(object), true);
             return false;
         }
+        case JsonToken::StartConstructor: {
+            auto constructor = std::make_unique<JConstructor>(std::get<std::string>(reader_.Value()));
+            set_line_info(*constructor);
+            add(parent, std::move(constructor), true);
+            return false;
+        }
         case JsonToken::EndArray:
+        case JsonToken::EndConstructor:
         case JsonToken::EndObject: {
             if (parent == &root) {
                 return true;
@@ -195,7 +208,7 @@ private:
         case JsonToken::Comment:
             // Comments are kept where a value may go, but not in an object
             // or between a property name and its value.
-            if (settings_.CommentHandling == CommentHandling::Load && parent->Type() == JTokenType::Array) {
+            if (settings_.CommentHandling == CommentHandling::Load && (parent->Type() == JTokenType::Array || parent->Type() == JTokenType::Constructor)) {
                 add(parent, value(), false);
             }
             return false;
@@ -314,6 +327,21 @@ JArray JArray::Parse(std::string_view json, const JsonLoadSettings& settings) {
     JArray array = Load(reader, settings);
     finish(reader);
     return array;
+}
+
+JConstructor JConstructor::Load(JsonReader& reader, const JsonLoadSettings& settings) {
+    detail::token_loader loader(reader, settings);
+    if (!move_to_content(loader, true)) {
+        loader.fail("Error reading JConstructor from JsonReader.");
+    }
+    if (reader.TokenType() != JsonToken::StartConstructor) {
+        loader.fail("Error reading JConstructor from JsonReader. Current JsonReader item is not a constructor: " +
+                    reflect_json::ToString(reader.TokenType()));
+    }
+    JConstructor constructor(std::get<std::string>(reader.Value()));
+    loader.set_line_info(constructor);
+    loader.load_content(constructor);
+    return constructor;
 }
 
 } // namespace reflect_json

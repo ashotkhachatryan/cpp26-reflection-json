@@ -130,7 +130,7 @@ TEST_CASE("invalid tokens throw and leave the tree alone", "[jtoken_writer]") {
     CHECK_THROWS_AS(writer.WriteValue(1), JsonWriterException);
     CHECK(compact(writer.Token()) == "{}");
     JTokenWriter constructor;
-    CHECK_THROWS_AS(constructor.WriteStartConstructor("Date"), JsonWriterException);
+    CHECK_THROWS_AS(constructor.WriteStartConstructor(""), std::invalid_argument);
 }
 
 TEST_CASE("a reader can be copied into a tree", "[jtoken_writer]") {

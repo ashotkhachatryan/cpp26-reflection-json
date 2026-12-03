@@ -117,7 +117,8 @@ std::string JToken::Path() const {
             detail::json_position position(detail::container_type::object);
             position.property_name = static_cast<const JProperty*>(current)->Name();
             positions.push_back(std::move(position));
-        } else if (current->Type() == JTokenType::Array && previous != nullptr) {
+        } else if ((current->Type() == JTokenType::Array || current->Type() == JTokenType::Constructor) &&
+                   previous != nullptr) {
             detail::json_position position(detail::container_type::array);
             position.position = static_cast<int>(index_in(static_cast<const JContainer&>(*current), *previous));
             positions.push_back(std::move(position));
@@ -242,6 +243,8 @@ std::string_view class_name_of(const JToken& token) noexcept {
         return "JObject";
     case JTokenType::Array:
         return "JArray";
+    case JTokenType::Constructor:
+        return "JConstructor";
     case JTokenType::Property:
         return "JProperty";
     default:
@@ -444,6 +447,29 @@ bool JArray::Remove(const JToken& item) {
     }
     remove_child(index_of(item));
     return true;
+}
+
+// JConstructor
+
+JConstructor::JConstructor(std::string name) : name_(std::move(name)) {
+    if (name_.empty()) {
+        throw std::invalid_argument("Constructor name cannot be empty.");
+    }
+}
+
+JConstructor& JConstructor::operator=(const JConstructor& other) {
+    // `other` may be below this one, and go away with its children.
+    std::string name = other.name_;
+    JContainer::operator=(other);
+    name_ = std::move(name);
+    return *this;
+}
+
+JConstructor& JConstructor::operator=(JConstructor&& other) {
+    std::string name = other.name_;
+    JContainer::operator=(std::move(other));
+    name_ = std::move(name);
+    return *this;
 }
 
 // JObject
