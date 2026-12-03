@@ -138,8 +138,9 @@ public:
     /// Reads the next value as a date and time.
     ///
     /// Comments are skipped. A string is parsed as DateTime::TryParse() does;
-    /// an empty string gives no value and becomes a Null token. The current
-    /// token becomes a Date. Null, the end of an array or object and the end
+    /// an empty string gives no value and becomes a Null token. The date is
+    /// converted as DateTimeZoneHandling() says. The current token becomes a
+    /// Date. Null, the end of an array or object and the end
     /// of the input give no value. Any other string or token throws
     /// JsonReaderException.
     virtual std::optional<DateTime> ReadAsDateTime();
@@ -180,6 +181,13 @@ public:
     /// default is FloatParseHandling::Double.
     [[nodiscard]] reflect_json::FloatParseHandling FloatParseHandling() const noexcept { return float_parse_handling_; }
     void FloatParseHandling(reflect_json::FloatParseHandling value) noexcept { float_parse_handling_ = value; }
+
+    /// What dates are converted to. The default is
+    /// DateTimeZoneHandling::RoundtripKind: they stay as they are.
+    [[nodiscard]] reflect_json::DateTimeZoneHandling DateTimeZoneHandling() const noexcept {
+        return date_time_zone_handling_;
+    }
+    void DateTimeZoneHandling(reflect_json::DateTimeZoneHandling value) noexcept { date_time_zone_handling_ = value; }
 
     /// The most nested containers allowed before Read() throws a
     /// JsonReaderException, or no limit. The default is 64.
@@ -262,6 +270,7 @@ private:
     std::optional<int> max_depth_ = 64;
     bool has_exceeded_max_depth_ = false;
     reflect_json::FloatParseHandling float_parse_handling_ = reflect_json::FloatParseHandling::Double;
+    reflect_json::DateTimeZoneHandling date_time_zone_handling_ = reflect_json::DateTimeZoneHandling::RoundtripKind;
     bool support_multiple_content_ = false;
     char quote_char_ = '\0';
 };

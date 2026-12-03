@@ -18,6 +18,20 @@ enum class DateTimeKind {
     Local = 2,       ///< An offset from UTC.
 };
 
+/// How dates are written.
+enum class DateFormatHandling {
+    IsoDateFormat = 0,       ///< ISO 8601: `"2000-12-31T23:59:59Z"`.
+    MicrosoftDateFormat = 1, ///< Milliseconds since 1970 in UTC: `"\/Date(978307199000)\/"`.
+};
+
+/// What dates are converted to when they are read or written.
+enum class DateTimeZoneHandling {
+    Local = 0,         ///< The machine's time zone. An Unspecified time is taken to be in it.
+    Utc = 1,           ///< UTC. An Unspecified time is taken to be in UTC.
+    Unspecified = 2,   ///< The same time on the wall clock, without its zone.
+    RoundtripKind = 3, ///< Dates stay as they are.
+};
+
 /// A date and time between the years 1 and 9999, to the nanosecond: what a
 /// wall clock shows, and how that relates to UTC.
 ///
@@ -69,10 +83,17 @@ public:
     /// The part of a second.
     [[nodiscard]] std::chrono::nanoseconds Fraction() const noexcept { return fraction_; }
 
+    /// The date converted as `handling` says. Throws std::out_of_range if
+    /// the result is outside the years 1 to 9999, and std::runtime_error if
+    /// the machine's time zone isn't known.
+    [[nodiscard]] DateTime WithZone(DateTimeZoneHandling handling) const;
+
     /// Parses ISO 8601: `2000-12-31T23:59:59`, then up to nine digits of a
     /// second, then `Z` or an offset (`+02:00`, `+0200` or `+02`) for a time
-    /// that isn't Unspecified. The hour may be 24 at midnight. Gives no value
-    /// for any other text.
+    /// that isn't Unspecified. The hour may be 24 at midnight. Also parses
+    /// `/Date(978307199000)/`, milliseconds since 1970 in UTC, with an
+    /// optional offset (`+0200` or `+02`) before the parenthesis. Gives no
+    /// value for any other text.
     [[nodiscard]] static std::optional<DateTime> TryParse(std::string_view text) noexcept;
 
     /// As TryParse(), but throws std::invalid_argument.
@@ -80,6 +101,11 @@ public:
 
     /// The ISO 8601 text, with as many digits of a second as needed.
     [[nodiscard]] std::string ToString() const;
+
+    /// The text in the given format. In MicrosoftDateFormat it is
+    /// `/Date(978307199000)/`, with an offset for a Local time; parts of a
+    /// millisecond are dropped, and an Unspecified time is written as UTC.
+    [[nodiscard]] std::string ToString(DateFormatHandling format) const;
 
     friend bool operator==(const DateTime&, const DateTime&) = default;
 
@@ -95,6 +121,9 @@ private:
     }
 
     [[nodiscard]] bool valid() const noexcept;
+
+    /// Parses text that starts with `/Date(`.
+    [[nodiscard]] static std::optional<DateTime> parse_microsoft(std::string_view text) noexcept;
 
     /// A time since the epoch with the part of a second added.
     template <typename Duration>

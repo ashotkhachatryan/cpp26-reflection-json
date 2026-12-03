@@ -129,7 +129,7 @@ public:
     virtual void WriteValue(std::string_view value);
     /// Writes an integer of any size.
     virtual void WriteValue(const BigInteger& value);
-    /// Writes a date and time, as an ISO 8601 string in JSON text.
+    /// Writes a date and time, as a string in JSON text; see DateFormatHandling().
     virtual void WriteValue(const DateTime& value);
     /// Writes an exact decimal, with a decimal point: 1 as `1.0`.
     virtual void WriteValue(const Decimal& value);
@@ -209,6 +209,20 @@ public:
     }
     void FloatFormatHandling(reflect_json::FloatFormatHandling value) noexcept { float_format_handling_ = value; }
 
+    /// How dates are written. The default is
+    /// DateFormatHandling::IsoDateFormat.
+    [[nodiscard]] reflect_json::DateFormatHandling DateFormatHandling() const noexcept {
+        return date_format_handling_;
+    }
+    void DateFormatHandling(reflect_json::DateFormatHandling value) noexcept { date_format_handling_ = value; }
+
+    /// What dates are converted to before they are written. The default is
+    /// DateTimeZoneHandling::RoundtripKind: they stay as they are.
+    [[nodiscard]] reflect_json::DateTimeZoneHandling DateTimeZoneHandling() const noexcept {
+        return date_time_zone_handling_;
+    }
+    void DateTimeZoneHandling(reflect_json::DateTimeZoneHandling value) noexcept { date_time_zone_handling_ = value; }
+
     /// Which characters of strings are escaped. The default is
     /// StringEscapeHandling::Default.
     [[nodiscard]] reflect_json::StringEscapeHandling StringEscapeHandling() const noexcept {
@@ -258,6 +272,8 @@ private:
     detail::json_position current_position_;
     state current_state_ = state::start;
     reflect_json::Formatting formatting_ = reflect_json::Formatting::None;
+    reflect_json::DateFormatHandling date_format_handling_ = reflect_json::DateFormatHandling::IsoDateFormat;
+    reflect_json::DateTimeZoneHandling date_time_zone_handling_ = reflect_json::DateTimeZoneHandling::RoundtripKind;
     reflect_json::FloatFormatHandling float_format_handling_ = reflect_json::FloatFormatHandling::String;
     reflect_json::StringEscapeHandling string_escape_handling_ = reflect_json::StringEscapeHandling::Default;
     bool auto_complete_on_close_ = true;

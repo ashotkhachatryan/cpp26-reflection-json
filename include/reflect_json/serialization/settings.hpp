@@ -50,6 +50,13 @@ struct JsonSerializerSettings {
     /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
     std::optional<reflect_json::FloatParseHandling> FloatParseHandling = {};
 
+    /// How dates are written. Unset keeps the writer's own.
+    std::optional<reflect_json::DateFormatHandling> DateFormatHandling = {};
+
+    /// What dates are converted to when they are read and written. Unset
+    /// keeps the reader's and the writer's own.
+    std::optional<reflect_json::DateTimeZoneHandling> DateTimeZoneHandling = {};
+
     /// Whether JSON text must follow RFC 8259: no comments, single quotes,
     /// trailing commas and so on (see JsonTextReader). Unset means false.
     /// Used by JsonConvert, which creates the reader.

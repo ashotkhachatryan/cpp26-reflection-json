@@ -417,17 +417,22 @@ std::optional<DateTime> JsonReader::ReadAsDateTime() {
     case JsonToken::Null:
     case JsonToken::EndArray:
     case JsonToken::EndObject: return std::nullopt;
-    case JsonToken::Date: return std::get<DateTime>(value_);
+    case JsonToken::Date: {
+        const DateTime value = std::get<DateTime>(value_).WithZone(date_time_zone_handling_);
+        SetToken(JsonToken::Date, value, false);
+        return value;
+    }
     case JsonToken::String: {
         const auto& text = std::get<std::string>(value_);
         if (text.empty()) {
             SetToken(JsonToken::Null, {}, false);
             return std::nullopt;
         }
-        const auto value = DateTime::TryParse(text);
+        auto value = DateTime::TryParse(text);
         if (!value) {
             throw CreateException(std::format("Could not convert string to DateTime: {}.", text));
         }
+        value = value->WithZone(date_time_zone_handling_);
         SetToken(JsonToken::Date, *value, false);
         return value;
     }

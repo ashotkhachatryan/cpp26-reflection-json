@@ -386,7 +386,7 @@ void read_date(JsonReader& reader, T& out) {
         throw_conversion_error<T>(reader);
     }
     try {
-        from_date_time(*date, out);
+        from_date_time(date->WithZone(reader.DateTimeZoneHandling()), out);
     } catch (const std::out_of_range&) {
         throw_conversion_error<T>(reader);
     }

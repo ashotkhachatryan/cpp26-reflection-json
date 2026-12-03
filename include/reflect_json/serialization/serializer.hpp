@@ -295,6 +295,22 @@ public:
         float_parse_handling_ = value;
     }
 
+    /// The DateFormatHandling given to the writer while serializing, if set.
+    [[nodiscard]] std::optional<reflect_json::DateFormatHandling> DateFormatHandling() const noexcept {
+        return date_format_handling_;
+    }
+    void DateFormatHandling(std::optional<reflect_json::DateFormatHandling> value) noexcept {
+        date_format_handling_ = value;
+    }
+
+    /// The DateTimeZoneHandling given to the reader and the writer, if set.
+    [[nodiscard]] std::optional<reflect_json::DateTimeZoneHandling> DateTimeZoneHandling() const noexcept {
+        return date_time_zone_handling_;
+    }
+    void DateTimeZoneHandling(std::optional<reflect_json::DateTimeZoneHandling> value) noexcept {
+        date_time_zone_handling_ = value;
+    }
+
     /// Whether null values are written, and read into members. The default
     /// is NullValueHandling::Include; a member's JsonProperty setting wins.
     [[nodiscard]] reflect_json::NullValueHandling NullValueHandling() const noexcept { return null_value_handling_; }
@@ -357,33 +373,27 @@ public:
     template <typename T>
     void Serialize(JsonWriter& writer, const T& value) const {
         const detail::serialization_context context = this->context(this);
-        const reflect_json::Formatting previous = writer.Formatting();
-        if (formatting_) {
-            writer.Formatting(*formatting_);
-        }
-        try {
-            detail::write_value(writer, value, context);
-        } catch (...) {
-            writer.Formatting(previous);
-            throw;
-        }
-        writer.Formatting(previous);
+        const writer_scope scope(writer, *this);
+        detail::write_value(writer, value, context);
     }
 
 private:
     friend class JsonConvert;
 
-    /// Gives the reader the serializer's MaxDepth and FloatParseHandling, if
-    /// set, for one call.
+    /// Gives the reader the serializer's settings that are set, for one call.
     class reader_scope {
     public:
         reader_scope(JsonReader& reader, const JsonSerializer& serializer)
-            : reader_(reader), max_depth_(reader.MaxDepth()), float_parse_handling_(reader.FloatParseHandling()) {
+            : reader_(reader), max_depth_(reader.MaxDepth()), float_parse_handling_(reader.FloatParseHandling()),
+              date_time_zone_handling_(reader.DateTimeZoneHandling()) {
             if (serializer.max_depth_.has_value) {
                 reader_.MaxDepth(serializer.max_depth_.value);
             }
             if (serializer.float_parse_handling_) {
                 reader_.FloatParseHandling(*serializer.float_parse_handling_);
+            }
+            if (serializer.date_time_zone_handling_) {
+                reader_.DateTimeZoneHandling(*serializer.date_time_zone_handling_);
             }
         }
         reader_scope(const reader_scope&) = delete;
@@ -391,12 +401,45 @@ private:
         ~reader_scope() {
             reader_.MaxDepth(max_depth_);
             reader_.FloatParseHandling(float_parse_handling_);
+            reader_.DateTimeZoneHandling(date_time_zone_handling_);
         }
 
     private:
         JsonReader& reader_;
         std::optional<int> max_depth_;
         reflect_json::FloatParseHandling float_parse_handling_;
+        reflect_json::DateTimeZoneHandling date_time_zone_handling_;
+    };
+
+    /// Gives the writer the serializer's settings that are set, for one call.
+    class writer_scope {
+    public:
+        writer_scope(JsonWriter& writer, const JsonSerializer& serializer)
+            : writer_(writer), formatting_(writer.Formatting()), date_format_handling_(writer.DateFormatHandling()),
+              date_time_zone_handling_(writer.DateTimeZoneHandling()) {
+            if (serializer.formatting_) {
+                writer_.Formatting(*serializer.formatting_);
+            }
+            if (serializer.date_format_handling_) {
+                writer_.DateFormatHandling(*serializer.date_format_handling_);
+            }
+            if (serializer.date_time_zone_handling_) {
+                writer_.DateTimeZoneHandling(*serializer.date_time_zone_handling_);
+            }
+        }
+        writer_scope(const writer_scope&) = delete;
+        writer_scope& operator=(const writer_scope&) = delete;
+        ~writer_scope() {
+            writer_.Formatting(formatting_);
+            writer_.DateFormatHandling(date_format_handling_);
+            writer_.DateTimeZoneHandling(date_time_zone_handling_);
+        }
+
+    private:
+        JsonWriter& writer_;
+        reflect_json::Formatting formatting_;
+        reflect_json::DateFormatHandling date_format_handling_;
+        reflect_json::DateTimeZoneHandling date_time_zone_handling_;
     };
 
     /// The serializer converters get while reading: this one, but without
@@ -421,6 +464,12 @@ private:
         }
         if (settings.FloatParseHandling) {
             float_parse_handling_ = settings.FloatParseHandling;
+        }
+        if (settings.DateFormatHandling) {
+            date_format_handling_ = settings.DateFormatHandling;
+        }
+        if (settings.DateTimeZoneHandling) {
+            date_time_zone_handling_ = settings.DateTimeZoneHandling;
         }
         if (settings.StrictMode) {
             strict_mode_ = *settings.StrictMode;
@@ -501,6 +550,8 @@ private:
     detail::setting<std::optional<int>> max_depth_;
     std::optional<bool> check_additional_content_;
     std::optional<reflect_json::FloatParseHandling> float_parse_handling_;
+    std::optional<reflect_json::DateFormatHandling> date_format_handling_;
+    std::optional<reflect_json::DateTimeZoneHandling> date_time_zone_handling_;
     bool strict_mode_ = false;
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;

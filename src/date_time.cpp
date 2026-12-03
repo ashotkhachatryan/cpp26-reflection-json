@@ -1,7 +1,10 @@
 #include <reflect_json/core/date_time.hpp>
 
+#include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <format>
+#include <system_error>
 
 namespace reflect_json {
 
@@ -78,7 +81,39 @@ bool DateTime::valid() const noexcept {
            abs(offset_) < days(1);
 }
 
+DateTime DateTime::WithZone(DateTimeZoneHandling handling) const {
+    DateTime result = *this;
+    switch (handling) {
+    case DateTimeZoneHandling::Local: {
+        const time_zone* zone = current_zone();
+        const sys_seconds utc = kind_ == DateTimeKind::Unspecified ? zone->to_sys(seconds_, choose::earliest)
+                                                                   : sys_seconds(seconds_.time_since_epoch() - offset_);
+        result.kind_ = DateTimeKind::Local;
+        result.offset_ = floor<minutes>(zone->get_info(utc).offset);
+        result.seconds_ = local_seconds(utc.time_since_epoch() + result.offset_);
+        break;
+    }
+    case DateTimeZoneHandling::Utc:
+        result.seconds_ -= offset_;
+        result.offset_ = minutes(0);
+        result.kind_ = DateTimeKind::Utc;
+        break;
+    case DateTimeZoneHandling::Unspecified:
+        result.offset_ = minutes(0);
+        result.kind_ = DateTimeKind::Unspecified;
+        break;
+    case DateTimeZoneHandling::RoundtripKind: break;
+    }
+    if (!result.valid()) {
+        throw std::out_of_range("DateTime: the time in the machine's time zone is outside the years 1 to 9999.");
+    }
+    return result;
+}
+
 std::optional<DateTime> DateTime::TryParse(std::string_view text) noexcept {
+    if (text.starts_with("/Date(")) {
+        return parse_microsoft(text);
+    }
     scanner in(text);
     const int y = in.number(4);
     if (y < 1 || !in.accept('-')) {
@@ -144,11 +179,47 @@ std::optional<DateTime> DateTime::TryParse(std::string_view text) noexcept {
     return in.done() && result.valid() ? std::optional(result) : std::nullopt;
 }
 
+std::optional<DateTime> DateTime::parse_microsoft(std::string_view text) noexcept {
+    text.remove_prefix(6);
+    if (!text.ends_with(")/")) {
+        return std::nullopt;
+    }
+    text.remove_suffix(2);
+    std::int64_t ticks = 0;
+    const char* const last = text.data() + text.size();
+    const auto [end, error] = std::from_chars(text.data(), last, ticks);
+    if (error != std::errc{}) {
+        return std::nullopt;
+    }
+    DateTime result;
+    result.kind_ = DateTimeKind::Utc;
+    scanner in(std::string_view(end, last));
+    if (!in.done()) {
+        const bool west = in.accept('-');
+        if (!west && !in.accept('+')) {
+            return std::nullopt;
+        }
+        const int offset_hours = in.number(2);
+        const int offset_minutes = in.done() ? 0 : in.number(2);
+        if (offset_hours < 0 || offset_minutes < 0 || offset_minutes > 59 || !in.done()) {
+            return std::nullopt;
+        }
+        const minutes offset = hours(offset_hours) + minutes(offset_minutes);
+        result.kind_ = DateTimeKind::Local;
+        result.offset_ = west ? -offset : offset;
+    }
+    const milliseconds since_epoch(ticks);
+    const seconds whole = floor<seconds>(since_epoch);
+    result.seconds_ = local_seconds(whole + result.offset_);
+    result.fraction_ = since_epoch - whole;
+    return result.valid() ? std::optional(result) : std::nullopt;
+}
+
 DateTime DateTime::Parse(std::string_view text) {
     if (const auto value = TryParse(text)) {
         return *value;
     }
-    throw std::invalid_argument("DateTime::Parse: not an ISO 8601 date and time.");
+    throw std::invalid_argument("DateTime::Parse: not a date and time.");
 }
 
 std::string DateTime::ToString() const {
@@ -170,6 +241,19 @@ std::string DateTime::ToString() const {
         text += std::format("{}{:02}:{:02}", offset_.count() < 0 ? '-' : '+', offset / 60, offset % 60);
     }
     return text;
+}
+
+std::string DateTime::ToString(DateFormatHandling format) const {
+    if (format == DateFormatHandling::IsoDateFormat) {
+        return ToString();
+    }
+    const milliseconds ticks = ToSysTime<milliseconds>().time_since_epoch();
+    std::string text = std::format("/Date({}", ticks.count());
+    if (kind_ == DateTimeKind::Local) {
+        const auto offset = abs(offset_).count();
+        text += std::format("{}{:02}{:02}", offset_.count() < 0 ? '-' : '+', offset / 60, offset % 60);
+    }
+    return text + ")/";
 }
 
 } // namespace reflect_json
