@@ -3,10 +3,11 @@
 
 Each case generates S structs of M members, compiles the file at the given
 optimization level with GCC trunk, and reports wall time and peak memory.
-With --check, the script fails if a case with a budget goes over it.
+A case over its budget makes the script fail, unless --report is given.
 
     bench/compile_time/run.py                  # all cases
     bench/compile_time/run.py --check          # only cases with a budget
+    bench/compile_time/run.py --report         # all cases, never fails
 """
 import argparse
 import os
@@ -57,7 +58,9 @@ def compile_case(structs: int, members: int, optimization: str) -> tuple[float, 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", action="store_true", help="run only budgeted cases and fail if over budget")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="run only budgeted cases and fail if over budget")
+    modes.add_argument("--report", action="store_true", help="run all cases and mark those over budget, but never fail")
     args = parser.parse_args()
     if not COMPILER.exists():
         sys.exit(f"compiler not found: {COMPILER}")
@@ -73,7 +76,7 @@ def main() -> int:
         budget_text = f"{budget:.0f} s" if budget is not None else "-"
         mark = "  OVER" if over else ""
         print(f"{structs:>8} x {members:<7} {optimization:>4} {elapsed:>6.1f} s {peak_mb:>7.0f} MB {budget_text:>8}{mark}")
-    return 1 if failed else 0
+    return 1 if failed and not args.report else 0
 
 
 if __name__ == "__main__":

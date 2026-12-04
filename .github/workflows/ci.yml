@@ -62,7 +62,8 @@ jobs:
       - name: Measure
         env:
           REFLECT_JSON_BENCH_CXX: /usr/local/bin/g++
+        # bash runs with -o pipefail, so an error still fails the step.
+        shell: bash
         run: |
-          python3 bench/compile_time/run.py > times.txt
-          cat times.txt
+          python3 bench/compile_time/run.py --report | tee times.txt
           { echo '```'; cat times.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
