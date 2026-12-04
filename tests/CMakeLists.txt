@@ -168,3 +168,12 @@ if(REFLECT_JSON_INSTALL)
     -DFLAGS=${CMAKE_CXX_FLAGS} -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/package/run.cmake)
 endif()
+
+# The code in the README works, and is the code in examples/samples.cpp.
+if(TARGET reflect_json_samples)
+  add_test(NAME samples COMMAND reflect_json_samples ${CMAKE_CURRENT_BINARY_DIR}/samples.json)
+endif()
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME readme COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/readme.py --check)
+endif()
