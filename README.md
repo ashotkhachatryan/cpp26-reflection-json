@@ -1,5 +1,7 @@
 # reflect_json
 
+[![CI](https://github.com/ashotkhachatryan/cpp26-reflection-json/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ashotkhachatryan/cpp26-reflection-json/actions/workflows/ci.yml)
+
 A C++26 JSON library built on static reflection: C++ types to JSON and back,
 with no code per type. It also has a streaming reader and writer, a tree of
 nodes and JSONPath.
