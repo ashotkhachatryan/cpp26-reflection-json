@@ -80,4 +80,10 @@ if(REFLECT_JSON_BUILD_TESTS)
 
   enable_testing()
   add_subdirectory(tests)
+
+  # Every fuzz target also runs for a moment as a test.
+  option(REFLECT_JSON_BUILD_FUZZERS "Build the reflect_json fuzz targets" ON)
+  if(REFLECT_JSON_BUILD_FUZZERS)
+    add_subdirectory(fuzz)
+  endif()
 endif()

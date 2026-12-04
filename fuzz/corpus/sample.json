@@ -1,0 +1,1 @@
+{"Flag":true,"Int":5,"Big":9,"Real":1.5,"Letter":"z","Text":"t","Shade":1,"Maybe":3,"Children":[{"Int":2}],"Map":{"a":1,"b":"x","c":true},"Tuple":{"Item1":1,"Item2":"y"},"Shared":{"$id":"1","$type":"sample.Derived","Id":2,"Text":"q"},"Constructed":{"X":4},"renamed":"n","other":"o"}

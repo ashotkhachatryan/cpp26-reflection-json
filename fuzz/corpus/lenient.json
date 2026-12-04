@@ -1,0 +1,1 @@
+{a:'single',/* c */b:[1,,2],c:NaN,d:-Infinity,e:0x1F,f:new Date(1,2),g:undefined} // end
