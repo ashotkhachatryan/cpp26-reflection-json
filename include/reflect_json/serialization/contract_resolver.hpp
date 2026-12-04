@@ -2,6 +2,7 @@
 #pragma once
 
 #include <reflect_json/serialization/json_converter.hpp>
+#include <reflect_json/serialization/naming_strategy.hpp>
 #include <reflect_json/serialization/setting_enums.hpp>
 
 #include <cstddef>
@@ -43,6 +44,9 @@ struct JsonContractProperty {
     /// Whether PropertyName was given by an annotation, not made from the
     /// member's name.
     bool HasSpecifiedName = false;
+    /// Whether a JsonObject NamingStrategy made the name, so that the
+    /// resolver's strategy leaves it alone.
+    bool HasNamingStrategy = false;
     /// Whether the property is neither written nor read.
     bool Ignored = false;
     /// Whether the property is written.
@@ -109,9 +113,48 @@ public:
     DefaultContractResolver& operator=(const DefaultContractResolver&) = delete;
     virtual ~DefaultContractResolver() = default;
 
+    /// Sets the strategy that names the properties of classes without their
+    /// own, dictionary keys and extension data. Set it before the resolver
+    /// is used.
+    template <typename Case>
+    void NamingStrategy(const basic_naming_strategy<Case>& strategy) {
+        property_name_ = [strategy](std::string_view name, bool specified) {
+            return strategy.GetPropertyName(name, specified);
+        };
+        dictionary_key_ = [strategy](std::string_view key) { return strategy.GetDictionaryKey(key); };
+        extension_data_name_ = [strategy](std::string_view name) { return strategy.GetExtensionDataName(name); };
+    }
+
+    /// The JSON name for a property named `name` in C++.
+    [[nodiscard]] std::string GetResolvedPropertyName(std::string_view name) const { return ResolvePropertyName(name); }
+    /// The JSON name for a dictionary's key.
+    [[nodiscard]] std::string GetResolvedDictionaryKey(std::string_view key) const { return ResolveDictionaryKey(key); }
+    /// The JSON name for an entry of extension data.
+    [[nodiscard]] std::string GetResolvedExtensionDataName(std::string_view name) const {
+        return extension_data_name_ ? extension_data_name_(name) : std::string(name);
+    }
+
 protected:
-    /// Changes one property. The default does nothing.
-    virtual void CreateProperty(JsonContractProperty& property) const { (void)property; }
+    /// The JSON name for a property: the strategy's.
+    [[nodiscard]] virtual std::string ResolvePropertyName(std::string_view name) const {
+        return property_name_ ? property_name_(name, false) : std::string(name);
+    }
+    /// The JSON name for a dictionary's key: the strategy's.
+    [[nodiscard]] virtual std::string ResolveDictionaryKey(std::string_view key) const {
+        return dictionary_key_ ? dictionary_key_(key) : std::string(key);
+    }
+
+    /// Changes one property. The default names it.
+    virtual void CreateProperty(JsonContractProperty& property) const {
+        if (property.HasNamingStrategy) {
+            return;
+        }
+        if (!property.HasSpecifiedName) {
+            property.PropertyName = ResolvePropertyName(property.PropertyName);
+        } else if (property_name_) {
+            property.PropertyName = property_name_(property.PropertyName, true);
+        }
+    }
 
     /// Changes a class. The default calls CreateProperty for each property.
     virtual void CreateObjectContract(JsonObjectContract& contract) const {
@@ -125,8 +168,21 @@ private:
     detail::resolve_contract(const DefaultContractResolver* resolver, const std::type_info& type,
                              const char* type_name, const detail::runtime_object_contract& base);
 
+    std::function<std::string(std::string_view, bool)> property_name_;
+    std::function<std::string(std::string_view)> dictionary_key_;
+    std::function<std::string(std::string_view)> extension_data_name_;
     mutable std::shared_mutex mutex_;
     mutable std::unordered_map<std::type_index, std::shared_ptr<const detail::runtime_object_contract>> contracts_;
+};
+
+/// Names properties and dictionary keys in camelCase, those with a given name
+/// too.
+class CamelCasePropertyNamesContractResolver : public DefaultContractResolver {
+public:
+    CamelCasePropertyNamesContractResolver() {
+        NamingStrategy(CamelCaseNamingStrategy{
+            .ProcessDictionaryKeys = true, .OverrideSpecifiedNames = true, .ProcessExtensionDataNames = false});
+    }
 };
 
 } // namespace reflect_json

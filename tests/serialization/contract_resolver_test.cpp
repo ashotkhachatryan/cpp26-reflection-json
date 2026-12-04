@@ -1,4 +1,4 @@
-// M12.1: changing contracts at run time.
+// M12.1 and M12.2: changing contracts at run time.
 #include <reflect_json/json_convert.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -247,4 +248,60 @@ TEST_CASE("the serializer has the resolver too", "[contract_resolver]") {
     const auto resolver = std::make_shared<DefaultContractResolver>();
     serializer.ContractResolver(resolver);
     CHECK(serializer.ContractResolver() == resolver);
+}
+
+namespace {
+
+struct Named {
+    int FirstName = 1;
+    [[=JsonProperty{.PropertyName = str("SecondName")}]] int B = 2;
+    std::map<std::string, int> Map = {{"KeyOne", 1}};
+    [[=JsonExtensionData{}]] std::map<std::string, int> Rest = {{"RestOne", 1}};
+};
+struct [[=JsonObject{.NamingStrategy = ^^SnakeCaseNamingStrategy}]] Snake {
+    int FirstName = 1;
+    [[=JsonExtensionData{}]] std::map<std::string, int> Rest = {{"RestOne", 1}};
+};
+class Upper : public DefaultContractResolver {
+protected:
+    std::string ResolvePropertyName(std::string_view name) const override { return "P" + std::string(name); }
+    std::string ResolveDictionaryKey(std::string_view key) const override { return "K" + std::string(key); }
+};
+
+} // namespace
+
+TEST_CASE("a resolver has a naming strategy", "[contract_resolver]") {
+    const auto resolver = std::make_shared<DefaultContractResolver>();
+    CHECK(resolver->GetResolvedPropertyName("FirstName") == "FirstName");
+    CHECK(resolver->GetResolvedDictionaryKey("KeyOne") == "KeyOne");
+    CHECK(resolver->GetResolvedExtensionDataName("RestOne") == "RestOne");
+    resolver->NamingStrategy(KebabCaseNamingStrategy{});
+    CHECK(resolver->GetResolvedPropertyName("FirstName") == "first-name");
+    CHECK(JsonConvert::SerializeObject(Named{}, with(resolver)) ==
+          R"({"first-name":1,"SecondName":2,"map":{"KeyOne":1},"RestOne":1})");
+    CHECK(JsonConvert::DeserializeObject<Named>(R"({"first-name":7})", with(resolver)).FirstName == 7);
+    const auto all = std::make_shared<DefaultContractResolver>();
+    all->NamingStrategy(KebabCaseNamingStrategy{
+        .ProcessDictionaryKeys = true, .OverrideSpecifiedNames = true, .ProcessExtensionDataNames = true});
+    CHECK(JsonConvert::SerializeObject(Named{}, with(all)) ==
+          R"({"first-name":1,"second-name":2,"map":{"key-one":1},"rest-one":1})");
+}
+
+TEST_CASE("a class's naming strategy wins", "[contract_resolver]") {
+    const auto camel = std::make_shared<CamelCasePropertyNamesContractResolver>();
+    CHECK(JsonConvert::SerializeObject(Snake{}, with(camel)) == R"({"first_name":1,"RestOne":1})");
+}
+
+TEST_CASE("the camel case resolver", "[contract_resolver]") {
+    const auto camel = std::make_shared<CamelCasePropertyNamesContractResolver>();
+    const std::string json = R"({"firstName":1,"secondName":2,"map":{"keyOne":1},"RestOne":1})";
+    CHECK(JsonConvert::SerializeObject(Named{}, with(camel)) == json);
+    const auto back = JsonConvert::DeserializeObject<Named>(R"({"firstName":5,"secondName":6})", with(camel));
+    CHECK(back.FirstName == 5);
+    CHECK(back.B == 6);
+}
+
+TEST_CASE("a resolver can resolve names itself", "[contract_resolver]") {
+    CHECK(JsonConvert::SerializeObject(Named{}, with(std::make_shared<Upper>())) ==
+          R"({"PFirstName":1,"SecondName":2,"PMap":{"KKeyOne":1},"RestOne":1})");
 }

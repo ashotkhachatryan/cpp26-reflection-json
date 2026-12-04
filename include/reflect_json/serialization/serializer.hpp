@@ -375,7 +375,9 @@ void write_extension_data(JsonWriter& writer, const void* object, const serializ
     constexpr std::meta::info member = extension_data_of<T>;
     const auto strategy = naming_strategy_of<T>();
     for (const auto& [name, value] : static_cast<const T*>(object)->[:member:]) {
-        writer.WritePropertyName(strategy.GetExtensionDataName(name));
+        writer.WritePropertyName(context.resolver != nullptr && !has_naming_strategy<T>
+                                     ? context.resolver->GetResolvedExtensionDataName(name)
+                                     : strategy.GetExtensionDataName(name));
         enter_value(context);
         write_value(writer, value, context);
     }
@@ -515,7 +517,9 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         for (const auto& [key, item] : value) {
             try {
                 if (!skips_loop(writer, item, context, items)) {
-                    writer.WritePropertyName(key_to_string(key));
+                    writer.WritePropertyName(context.resolver != nullptr
+                                                 ? context.resolver->GetResolvedDictionaryKey(key_to_string(key))
+                                                 : key_to_string(key));
                     enter_value(context, items);
                     write_value(writer, item, context);
                 }

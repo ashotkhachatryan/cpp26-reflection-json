@@ -57,6 +57,8 @@ struct runtime_property {
     std::string_view underlying_name;
     /// Whether an annotation gives the JSON name.
     bool specified_name = false;
+    /// Whether the class has its own naming strategy.
+    bool class_naming_strategy = false;
     /// The property's type.
     const std::type_info* value_type = nullptr;
     /// The address of the value, given the address for the functions below.
@@ -519,6 +521,12 @@ consteval member_summary summarize_member(std::meta::info type, std::meta::info 
             .offset = shared ? offset : 0};
 }
 
+/// Whether T's JsonObject names a naming strategy.
+template <typename T>
+inline constexpr bool has_naming_strategy = [] consteval {
+    return json_object_of(^^T).NamingStrategy != std::meta::info{};
+}();
+
 inline const void* same_address(const void* address) {
     return address;
 }
@@ -588,6 +596,7 @@ runtime_property make_accessor_property() {
     property.property_name = name;
     property.underlying_name = underlying_name;
     property.specified_name = specified_name;
+    property.class_naming_strategy = has_naming_strategy<T>;
     property.member_index = object_contract<T>::members.size() + I;
     property.writable = writable;
     property.required = required ? setting<Required>(Required::Always)
@@ -644,6 +653,7 @@ runtime_object_contract make_runtime_contract() {
         property.property_name = summary.name;
         property.underlying_name = summary.underlying_name;
         property.specified_name = annotation.PropertyName.has_value;
+        property.class_naming_strategy = has_naming_strategy<T>;
         property.value_type = &typeid(std::remove_cvref_t<typename[:std::meta::type_of(member):]>);
         property.member_index = index;
         property.writable = summary.writable;
@@ -765,6 +775,7 @@ inline JsonContractProperty describe_property(const runtime_property& property, 
     result.ObjectType = &type;
     result.PropertyType = property.value_type;
     result.HasSpecifiedName = property.specified_name;
+    result.HasNamingStrategy = property.class_naming_strategy;
     result.Readable = property.write != nullptr;
     // A constructor may set a const member.
     result.Writable = property.writable || property.value_address != nullptr;
