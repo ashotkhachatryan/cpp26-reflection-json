@@ -295,13 +295,15 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
         write_type_name<T>(writer, context);
     }
     const int depth = open_containers(writer);
-    for (const runtime_property& property : runtime_contract_of<T>().properties()) {
+    const runtime_object_contract& contract = runtime_contract_of<T>(context);
+    for (const runtime_property& property : contract.properties()) {
         try {
             if (property.write == nullptr) {
                 continue;
             }
             if ((property.should_serialize != nullptr && !property.should_serialize(&value)) ||
-                (property.get_is_specified != nullptr && !property.get_is_specified(&value))) {
+                (property.get_is_specified != nullptr && !property.get_is_specified(&value)) ||
+                (property.predicate && !property.predicate(&value))) {
                 continue;
             }
             const void* address = property.address_in(&value);
@@ -332,7 +334,12 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
             }
             writer.WritePropertyName(property.property_name);
             enter_value(context, property.value_state());
-            property.write(writer, address, context);
+            if (property.converter != nullptr && property.converter->CanWrite()) {
+                property.converter->write_untyped(writer, property.value_address(address), *property.value_type,
+                                                  serializer_of(context));
+            } else {
+                property.write(writer, address, context);
+            }
         } catch (...) {
             if (!handle_write_error(writer, value, property.property_name, context)) {
                 throw;
@@ -340,7 +347,7 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
             end_failed_value(writer, depth);
         }
     }
-    if (const auto write = runtime_contract_of<T>().write_extension_data) {
+    if (const auto write = contract.write_extension_data) {
         write(writer, &value, context);
     }
     writer.WriteEndObject();
@@ -656,6 +663,15 @@ public:
     [[nodiscard]] reflect_json::TypeNameHandling TypeNameHandling() const noexcept { return type_name_handling_; }
     void TypeNameHandling(reflect_json::TypeNameHandling value) noexcept { type_name_handling_ = value; }
 
+    /// What decides what classes look like in JSON, or null for their
+    /// annotations alone.
+    [[nodiscard]] const std::shared_ptr<const DefaultContractResolver>& ContractResolver() const noexcept {
+        return resolver_;
+    }
+    void ContractResolver(std::shared_ptr<const DefaultContractResolver> value) noexcept {
+        resolver_ = std::move(value);
+    }
+
     /// Whether shared objects are written once and then referred to. The
     /// default is PreserveReferencesHandling::None; IsReference wins.
     [[nodiscard]] reflect_json::PreserveReferencesHandling PreserveReferencesHandling() const noexcept {
@@ -911,6 +927,9 @@ private:
         if (settings.TypeNameHandling) {
             type_name_handling_ = *settings.TypeNameHandling;
         }
+        if (settings.ContractResolver) {
+            resolver_ = settings.ContractResolver;
+        }
         if (settings.PreserveReferencesHandling) {
             preserve_references_handling_ = *settings.PreserveReferencesHandling;
         }
@@ -938,7 +957,8 @@ private:
                 .type_name_handling = type_name_handling_,
                 .binder = binder_.get(),
                 .metadata_property_handling = metadata_property_handling_,
-                .preserve_references_handling = preserve_references_handling_};
+                .preserve_references_handling = preserve_references_handling_,
+                .resolver = resolver_.get()};
     }
 
     template <typename T>
@@ -1047,6 +1067,7 @@ private:
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
     reflect_json::TypeNameHandling type_name_handling_ = reflect_json::TypeNameHandling::None;
     std::shared_ptr<const reflect_json::SerializationBinder> binder_;
+    std::shared_ptr<const DefaultContractResolver> resolver_;
     reflect_json::PreserveReferencesHandling preserve_references_handling_ =
         reflect_json::PreserveReferencesHandling::None;
     reflect_json::MetadataPropertyHandling metadata_property_handling_ =

@@ -16,6 +16,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -50,11 +55,24 @@ struct runtime_property {
     std::string property_name;
     /// The C++ member's own name.
     std::string_view underlying_name;
+    /// Whether an annotation gives the JSON name.
+    bool specified_name = false;
+    /// The property's type.
+    const std::type_info* value_type = nullptr;
+    /// The address of the value, given the address for the functions below.
+    /// Null if it has none (bit-fields and accessors).
+    const void* (*value_address)(const void* address) = nullptr;
+    /// What a contract resolver added.
+    std::shared_ptr<const JsonConverter<>> converter;
+    std::function<bool(const void*)> predicate;
+    std::function<bool(const void*)> should_deserialize;
     /// The member's index in object_contract<T>::members.
     std::size_t member_index = 0;
     /// Whether reading may set the member (false for const and reference
     /// members, whose properties are skipped when read).
     bool writable = true;
+    /// Whether reading may set the constructor parameter for the member.
+    bool writable_parameter = true;
     /// The settings from the member's annotations; JsonRequired counts as
     /// Required::Always, and a class's JsonObject Item settings (ItemRequired,
     /// ItemNullValueHandling) fill in those its members leave unset.
@@ -501,6 +519,16 @@ consteval member_summary summarize_member(std::meta::info type, std::meta::info 
             .offset = shared ? offset : 0};
 }
 
+inline const void* same_address(const void* address) {
+    return address;
+}
+
+template <typename T, std::size_t I>
+const void* member_address(const void* object) {
+    constexpr std::meta::info member = object_contract<T>::members[I];
+    return std::addressof(static_cast<const T*>(object)->[:member:]);
+}
+
 /// The default value of getter I's property.
 template <typename T, std::size_t I, typename M>
 const M& accessor_default() {
@@ -550,6 +578,7 @@ runtime_property make_accessor_property() {
     constexpr const char* name = accessors_of<T>.accessors[I].name;
     constexpr const char* underlying_name = accessors_of<T>.accessors[I].underlying_name;
     constexpr JsonProperty annotation = json_property_of(method);
+    constexpr bool specified_name = accessors_of<T>.accessors[I].specified || annotation.PropertyName.has_value;
     constexpr bool required = is_marked_required(method);
     constexpr setting<Required> item_required = [] consteval { return json_object_of(^^T).ItemRequired; }();
     constexpr setting<NullValueHandling> item_null = [] consteval {
@@ -558,6 +587,7 @@ runtime_property make_accessor_property() {
     runtime_property property;
     property.property_name = name;
     property.underlying_name = underlying_name;
+    property.specified_name = specified_name;
     property.member_index = object_contract<T>::members.size() + I;
     property.writable = writable;
     property.required = required ? setting<Required>(Required::Always)
@@ -574,6 +604,7 @@ runtime_property make_accessor_property() {
     property.is_reference = annotation.IsReference;
     property.item_is_reference = annotation.ItemIsReference;
     if constexpr (has_getter) {
+        property.value_type = &typeid(std::remove_cvref_t<decltype(call_getter<T, I>(nullptr))>);
         property.write = &write_accessor<T, I>;
         property.is_null = &accessor_is_null<T, I>;
         property.equals_default = &accessor_equals_default<T, I>;
@@ -612,6 +643,8 @@ runtime_object_contract make_runtime_contract() {
         runtime_property property;
         property.property_name = summary.name;
         property.underlying_name = summary.underlying_name;
+        property.specified_name = annotation.PropertyName.has_value;
+        property.value_type = &typeid(std::remove_cvref_t<typename[:std::meta::type_of(member):]>);
         property.member_index = index;
         property.writable = summary.writable;
         property.required = summary.marked_required ? setting<Required>(Required::Always)
@@ -631,6 +664,7 @@ runtime_object_contract make_runtime_contract() {
         property.offset = summary.offset;
         if constexpr (summary.shared) {
             using M = std::remove_cv_t<typename[:std::meta::type_of(member):]>;
+            property.value_address = &same_address;
             property.write = &write_at<M>;
             property.is_null = &is_null_at<M>;
             property.equals_default = &equals_default_at<M>;
@@ -645,6 +679,9 @@ runtime_object_contract make_runtime_contract() {
                 property.set_default = &keep_value;
             }
         } else {
+            if constexpr (!std::meta::is_bit_field(member)) {
+                property.value_address = &member_address<T, index>;
+            }
             property.write = &write_member<T, index>;
             property.read = &read_member<T, index>;
             property.is_null = &member_is_null<T, index>;
@@ -701,6 +738,120 @@ template <typename T>
 const runtime_object_contract& runtime_contract_of() {
     static const runtime_object_contract contract = make_runtime_contract<T>();
     return contract;
+}
+
+/// T's runtime contract, changed by the call's contract resolver.
+template <typename T>
+const runtime_object_contract& runtime_contract_of(const serialization_context& context) {
+    const runtime_object_contract& contract = runtime_contract_of<T>();
+    return context.resolver == nullptr ? contract
+                                       : resolve_contract(context.resolver, typeid(T), type_name<T>, contract);
+}
+
+template <typename V>
+std::optional<V> to_optional(const setting<V>& value) {
+    return value.has_value ? std::optional<V>(value.value) : std::nullopt;
+}
+template <typename V>
+setting<V> to_setting(const std::optional<V>& value) {
+    return value ? setting<V>(*value) : setting<V>();
+}
+
+/// What a contract resolver may change of a property.
+inline JsonContractProperty describe_property(const runtime_property& property, const std::type_info& type) {
+    JsonContractProperty result;
+    result.PropertyName = property.property_name;
+    result.UnderlyingName = property.underlying_name;
+    result.ObjectType = &type;
+    result.PropertyType = property.value_type;
+    result.HasSpecifiedName = property.specified_name;
+    result.Readable = property.write != nullptr;
+    // A constructor may set a const member.
+    result.Writable = property.writable || property.value_address != nullptr;
+    result.Order = to_optional(property.order);
+    result.Required = to_optional(property.required);
+    result.NullValueHandling = to_optional(property.null_value_handling);
+    result.DefaultValueHandling = to_optional(property.default_value_handling);
+    return result;
+}
+
+/// Puts what a contract resolver changed into a property.
+inline void apply_changes(runtime_property& property, const JsonContractProperty& changed, const char* type_name) {
+    property.property_name = changed.PropertyName;
+    property.order = to_setting(changed.Order);
+    property.required = to_setting(changed.Required);
+    property.null_value_handling = to_setting(changed.NullValueHandling);
+    property.default_value_handling = to_setting(changed.DefaultValueHandling);
+    property.converter = changed.Converter;
+    property.predicate = changed.should_serialize;
+    property.should_deserialize = changed.should_deserialize;
+    if (property.converter != nullptr &&
+        (property.value_address == nullptr || !property.converter->CanConvert(*property.value_type))) {
+        throw JsonSerializationException("The converter for '" + property.property_name + "' on '" + type_name +
+                                         "' can't convert it.");
+    }
+    if (changed.Ignored) {
+        property.required = {};
+    }
+    if (changed.Ignored || !changed.Readable) {
+        property.write = nullptr;
+    }
+    if (changed.Ignored || !changed.Writable) {
+        property.writable = false;
+        property.writable_parameter = false;
+        property.read = &skip_property_value;
+        property.set_default = &keep_value;
+        property.set_is_specified = nullptr;
+        property.converter = changed.Ignored ? nullptr : property.converter;
+    }
+}
+
+/// The contract that a resolver makes of `base`, which is kept in it.
+inline const runtime_object_contract& resolve_contract(const DefaultContractResolver* resolver,
+                                                       const std::type_info& type, const char* type_name,
+                                                       const runtime_object_contract& base) {
+    {
+        const std::shared_lock lock(resolver->mutex_);
+        if (const auto found = resolver->contracts_.find(type); found != resolver->contracts_.end()) {
+            return *found->second;
+        }
+    }
+    JsonObjectContract changed;
+    changed.UnderlyingType = &type;
+    changed.MissingMemberHandling = to_optional(base.missing_member_handling);
+    for (const runtime_property& property : base.properties()) {
+        changed.Properties.push_back(describe_property(property, type));
+        changed.Properties.back().index = changed.Properties.size() - 1;
+    }
+    resolver->CreateObjectContract(changed);
+    std::vector<runtime_property> properties;
+    std::vector<bool> used(base.properties().size(), false);
+    for (const JsonContractProperty& property : changed.Properties) {
+        if (property.index >= used.size() || used[property.index]) {
+            throw JsonSerializationException(std::string("A contract resolver added a property to '") + type_name + "'.");
+        }
+        used[property.index] = true;
+        properties.push_back(base.properties()[property.index]);
+        apply_changes(properties.back(), property, type_name);
+    }
+    if (properties.size() != used.size()) {
+        throw JsonSerializationException(std::string("A contract resolver removed a property from '") + type_name + "'.");
+    }
+    for (std::size_t i = 0; i < properties.size(); ++i) {
+        for (std::size_t j = 0; j < i && !changed.Properties[i].Ignored; ++j) {
+            if (!changed.Properties[j].Ignored && properties[i].property_name == properties[j].property_name) {
+                throw JsonSerializationException("A member with the name '" + properties[i].property_name +
+                                                 "' already exists on '" + type_name + "'.");
+            }
+        }
+    }
+    std::ranges::stable_sort(properties, {}, [](const runtime_property& p) { return p.order.value_or(-1); });
+    auto contract = std::make_shared<runtime_object_contract>(std::move(properties));
+    contract->missing_member_handling = to_setting(changed.MissingMemberHandling);
+    contract->write_extension_data = base.write_extension_data;
+    contract->read_extension_data = base.read_extension_data;
+    const std::unique_lock lock(resolver->mutex_);
+    return *resolver->contracts_.try_emplace(type, std::move(contract)).first->second;
 }
 
 } // namespace reflect_json::detail

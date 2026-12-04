@@ -257,7 +257,7 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
         throw_conversion_error<T>(reader);
     }
     constexpr std::size_t parameter_count = constructor_parameters<T>.size();
-    const runtime_object_contract& contract = runtime_contract_of<T>();
+    const runtime_object_contract& contract = runtime_contract_of<T>(context);
     const auto& properties = contract.properties();
     // The property each parameter sets, if any.
     std::array<std::size_t, parameter_count> parameter_property{};
@@ -267,7 +267,8 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
         for (std::size_t p = 0; p < properties.size(); ++p) {
             if (properties[p].member_index == parameter_entries<T>[i].member ||
                 (parameter_entries<T>[i].member == no_member &&
-                 properties[p].property_name == parameter_entries<T>[i].name)) {
+                 (properties[p].property_name == parameter_entries<T>[i].name ||
+                  properties[p].underlying_name == parameter_entries<T>[i].name))) {
                 parameter_property[i] = p;
                 set_by_parameter[p] = true;
             }
@@ -291,7 +292,22 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
         }
         const std::string name = std::get<std::string>(reader.Value());
         try {
-            if (const std::size_t parameter = find_parameter<T>(name); parameter != no_member) {
+            std::size_t parameter = find_parameter<T>(name);
+            if (context.resolver != nullptr) {
+                // The names may have changed.
+                const runtime_property* const named = contract.find(name);
+                if (named != nullptr) {
+                    parameter = no_member;
+                    for (std::size_t i = 0; named->writable_parameter && i < parameter_count; ++i) {
+                        if (parameter_property[i] == static_cast<std::size_t>(named - properties.data())) {
+                            parameter = i;
+                        }
+                    }
+                } else if (parameter != no_member && parameter_property[parameter] != no_member) {
+                    parameter = no_member;
+                }
+            }
+            if (parameter != no_member) {
                 parameter_readers<T>[parameter](reader, values, context);
                 argument_count = std::max(argument_count, parameter + 1);
                 if (parameter_property[parameter] != no_member) {
@@ -343,7 +359,7 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     for (const auto& [property, text] : later) {
         JsonTextReader value_reader(text);
         try {
-            property->read(value_reader, property->address_in(&result), *property, context);
+            read_property(value_reader, &result, *property, context);
         } catch (...) {
             if (!handle_read_error(value_reader, &result, property->property_name, context)) {
                 throw;

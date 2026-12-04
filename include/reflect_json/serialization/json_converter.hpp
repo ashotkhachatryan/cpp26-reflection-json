@@ -103,6 +103,7 @@ public:
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Warray-bounds"
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
 #endif
     void read_untyped(JsonReader& reader, void* value, bool existing, const std::type_info& objectType,
                       const JsonSerializer& serializer) const final {

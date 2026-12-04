@@ -40,6 +40,8 @@ struct accessor {
     /// The name in C++, and in JSON.
     const char* underlying_name = nullptr;
     const char* name = nullptr;
+    /// Whether an annotation gives the JSON name.
+    bool specified = false;
 };
 
 consteval bool is_plain_method(std::meta::info method) {
@@ -177,6 +179,7 @@ consteval void collect_accessors(std::meta::info type, bool by_name, MemberSeria
                 }
             }
         }
+        entry.specified = specified;
         entry.underlying_name = std::define_static_string(cpp_name);
         entry.name = std::define_static_string(strategy.GetPropertyName(
             annotation.PropertyName.has_value ? std::string_view(annotation.PropertyName.value) : key, specified));

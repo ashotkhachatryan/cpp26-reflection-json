@@ -3,6 +3,7 @@
 
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
+#include <reflect_json/serialization/contract_resolver.hpp>
 #include <reflect_json/serialization/error_handling.hpp>
 #include <reflect_json/serialization/setting.hpp>
 #include <reflect_json/serialization/json_converter.hpp>
@@ -69,6 +70,10 @@ struct JsonSerializerSettings {
     /// Whether shared objects are written once and then referred to. Unset
     /// means PreserveReferencesHandling::None. IsReference wins.
     std::optional<reflect_json::PreserveReferencesHandling> PreserveReferencesHandling = {};
+
+    /// Decides what classes look like in JSON, in place of their annotations
+    /// alone.
+    std::shared_ptr<const DefaultContractResolver> ContractResolver = {};
 
     /// What numbers with a decimal point or an exponent are read as where
     /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
@@ -145,6 +150,7 @@ struct serialization_context {
     type_state* types = nullptr;
     reflect_json::PreserveReferencesHandling preserve_references_handling =
         reflect_json::PreserveReferencesHandling::None;
+    const DefaultContractResolver* resolver = nullptr;
     written_references* written = nullptr;
     read_references* read = nullptr;
     /// The objects being written, outermost first. Null if not tracked.

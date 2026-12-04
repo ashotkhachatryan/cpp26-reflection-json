@@ -934,6 +934,29 @@ void read_extension_data(JsonReader& reader, void* object, const std::string& na
     map.insert_or_assign(name, create_value<V>(reader, context));
 }
 
+/// Reads the value after a property name into the property's member, as its
+/// contract resolver says.
+inline void read_property(JsonReader& reader, void* object, const runtime_property& property,
+                          const serialization_context& context) {
+    if (property.should_deserialize && !property.should_deserialize(object)) {
+        reader.Skip();
+    } else if (property.converter != nullptr && property.writable && property.converter->CanRead()) {
+        if (!read_skipping_comments(reader)) {
+            throw_serialization_error(reader, "Unexpected end when deserializing value.");
+        }
+        const JsonToken token = reader.TokenType();
+        if ((token == JsonToken::Null || token == JsonToken::Undefined) &&
+            property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
+            return;
+        }
+        // The member isn't const: it is writable.
+        property.converter->read_untyped(reader, const_cast<void*>(property.value_address(property.address_in(object))),
+                                         true, *property.value_type, serializer_of(context));
+    } else {
+        property.read(reader, property.address_in(object), property, context);
+    }
+}
+
 template <typename T>
 void read_object(JsonReader& reader, T& out, const serialization_context& context) {
     if (!is_at_object(reader, context)) {
@@ -949,7 +972,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
     bool more = begin_object<T>(reader, context);
     const int depth = property_depth(reader);
     call_callbacks<OnDeserializing>(out);
-    const runtime_object_contract& contract = runtime_contract_of<T>();
+    const runtime_object_contract& contract = runtime_contract_of<T>(context);
     const auto& properties = contract.properties();
     // What the JSON has for each property, kept only when some property is
     // required or sets missing members to their default.
@@ -977,7 +1000,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         std::string other_name; // of a property without a member
         try {
             if (property != nullptr) {
-                property->read(reader, property->address_in(&out), *property, context);
+                read_property(reader, &out, *property, context);
                 if (property->set_is_specified != nullptr) {
                     property->set_is_specified(&out);
                 }
