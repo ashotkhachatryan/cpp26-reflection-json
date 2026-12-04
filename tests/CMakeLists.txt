@@ -1,4 +1,5 @@
 add_executable(reflect_json_tests
+  regression_test.cpp
   smoke_test.cpp
   core/big_integer_test.cpp
   core/date_format_test.cpp
