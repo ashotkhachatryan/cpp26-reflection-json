@@ -45,6 +45,16 @@ struct registered_type {
     /// Deletes an object made by create.
     void (*destroy)(void* object);
 
+    /// Whether it is, or derives from, `base`.
+    [[nodiscard]] bool is(const std::type_info& base) const {
+        for (const registered_base& entry : bases) {
+            if (entry.type == std::type_index(base)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// The address of the object as a B, or null if it isn't one.
     [[nodiscard]] void* as(const std::type_info& base, void* object) const {
         for (const registered_base& entry : bases) {

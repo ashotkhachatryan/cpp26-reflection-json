@@ -54,4 +54,21 @@ enum class ReferenceLoopHandling {
     Serialize = 2, ///< Write it again, which must end in some other way.
 };
 
+/// Whether type names are written as "$type", and read. As flags.
+///
+/// Only types registered with RegisterType can be named in JSON that is
+/// read, so JSON can't create other types. Use a SerializationBinder to
+/// narrow the choice further.
+enum class TypeNameHandling {
+    None = 0,    ///< Not written, and ignored when read.
+    Objects = 1, ///< Written for objects.
+    Arrays = 2,  ///< Written for arrays, as {"$type":...,"$values":[...]}.
+    All = 3,     ///< Written for objects and arrays.
+    Auto = 4,    ///< Written when a pointer's type isn't the type it points to.
+};
+
+[[nodiscard]] constexpr TypeNameHandling operator|(TypeNameHandling a, TypeNameHandling b) noexcept {
+    return static_cast<TypeNameHandling>(static_cast<int>(a) | static_cast<int>(b));
+}
+
 } // namespace reflect_json

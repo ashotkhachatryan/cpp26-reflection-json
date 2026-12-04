@@ -23,6 +23,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <meta>
@@ -453,6 +454,7 @@ void read_property_value(JsonReader& reader, M& target, const runtime_property& 
         property.resolved_null_value_handling(context) == NullValueHandling::Ignore) {
         return;
     }
+    enter_value(context, property.type_name_handling, property.item_type_name_handling);
     if constexpr (deeply_equality_comparable<M>() && std::is_move_assignable_v<M> && !std::is_array_v<M> &&
                   std::is_default_constructible_v<M>) {
         const DefaultValueHandling handling = property.resolved_default_value_handling(context);
@@ -579,6 +581,106 @@ void end_unexpectedly(const JsonReader& reader, T& object, const char* message,
     }
 }
 
+/// The type a "$type" names, which must be registered. Null if it is E,
+/// the type that is expected.
+template <typename E>
+const registered_type* resolve_type_name(const JsonReader& reader, const std::string& name,
+                                         const serialization_context& context) {
+    const registered_type* type = nullptr;
+    if (context.binder != nullptr) {
+        const std::type_info* const bound = context.binder->BindToType(name);
+        if (bound != nullptr && *bound == typeid(E)) {
+            return nullptr;
+        }
+        type = bound != nullptr ? type_registry::instance().find(*bound) : nullptr;
+    } else {
+        type = type_registry::instance().find(name);
+        if (type == nullptr && name == json_type_name<E>) {
+            return nullptr;
+        }
+    }
+    if (type == nullptr) {
+        throw_serialization_error(reader, "Type specified in JSON '" + name + "' was not resolved.");
+    }
+    if (type->type == typeid(E)) {
+        return nullptr;
+    }
+    if (!type->is(typeid(E))) {
+        throw_serialization_error(reader, "Type specified in JSON '" + name + "' is not compatible with '" +
+                                              type_name<E> + "'.");
+    }
+    return type;
+}
+
+/// Reads past the metadata properties at an object's start: "$type" and
+/// "$id". The reader goes from the start of the object, or the previous
+/// property's value, to the first other property or the object's end.
+/// Returns the type that "$type" names if it isn't E.
+template <typename E>
+const registered_type* read_metadata(JsonReader& reader, const serialization_context& context) {
+    const TypeNameHandling handling = type_name_handling_of(context);
+    const registered_type* type = nullptr;
+    while (read_skipping_comments(reader) && reader.TokenType() == JsonToken::PropertyName) {
+        const auto& name = std::get<std::string>(reader.Value());
+        if (name == "$type") {
+            if (!read_skipping_comments(reader)) {
+                throw_serialization_error(reader, "Unexpected end when reading JSON.");
+            }
+            if (reader.TokenType() != JsonToken::String) {
+                throw_serialization_error(reader, std::string("Error reading '$type' metadata property. Property must "
+                                                              "have a string value, got ") +
+                                                      std::string(ToString(reader.TokenType())) + ".");
+            }
+            if (handling != TypeNameHandling::None) {
+                type = resolve_type_name<E>(reader, std::get<std::string>(reader.Value()), context);
+            }
+        } else if (name == "$id") {
+            reader.Skip();
+        } else {
+            break;
+        }
+    }
+    return type;
+}
+
+/// Goes to the first property of an object, past any metadata, or to its
+/// end. Returns false if the JSON ends.
+template <typename T>
+bool begin_object(JsonReader& reader, const serialization_context& context) {
+    if (context.types != nullptr && context.types->object_started) {
+        context.types->object_started = false;
+    } else if (const registered_type* type = read_metadata<T>(reader, context)) {
+        throw_serialization_error(reader, "Type specified in JSON '" + type->name + "' is not compatible with '" +
+                                              type_name<T> + "'.");
+    }
+    return reader.TokenType() == JsonToken::PropertyName || reader.TokenType() == JsonToken::EndObject;
+}
+
+/// Whether the reader is at the start of an object, or begin_object() will
+/// find that it is past it.
+inline bool is_at_object(const JsonReader& reader, const serialization_context& context) {
+    return reader.TokenType() == JsonToken::StartObject ||
+           (context.types != nullptr && context.types->object_started);
+}
+
+/// The depth of the properties of the object begin_object() went into.
+inline int property_depth(const JsonReader& reader) {
+    return reader.TokenType() == JsonToken::EndObject ? reader.Depth() + 1 : reader.Depth();
+}
+
+/// Lets the next object read be one that has been begun, and takes that
+/// back at the end if nothing was read.
+class started_object {
+public:
+    explicit started_object(type_state& types) : types_(types) { types_.object_started = true; }
+    started_object(const started_object&) = delete;
+    started_object& operator=(const started_object&) = delete;
+    ~started_object() { types_.object_started = false; }
+
+private:
+    type_state& types_;
+};
+
 /// The registered type of an object whose class derives from V, or null if
 /// it is a V itself or isn't registered.
 template <typename V>
@@ -589,6 +691,72 @@ const registered_type* other_type_of(const V& value) {
         }
     }
     return nullptr;
+}
+
+/// Whether the object at the reader may say which type it is, as a class
+/// that derives from V.
+template <typename V>
+bool reads_named_type(const JsonReader& reader, const serialization_context& context) {
+    if constexpr (category_of<V> == type_category::object && !has_type_converter<V>) {
+        return reader.TokenType() == JsonToken::StartObject && context.types != nullptr &&
+               !context.types->object_started && type_name_handling_of(context) != TypeNameHandling::None &&
+               runtime_converter<V>(context) == nullptr;
+    } else {
+        return false;
+    }
+}
+
+/// Reads a value into a smart pointer or std::optional: into the one it
+/// holds, or else a new one.
+template <typename T, typename V>
+void read_unnamed_object(JsonReader& reader, T& out, const serialization_context& context) {
+    if (out) {
+        // An existing value is reused and filled in.
+        if (const registered_type* type = other_type_of(*out)) {
+            if constexpr (std::is_polymorphic_v<V> && !std::is_const_v<V>) {
+                type->populate(reader, dynamic_cast<void*>(std::addressof(*out)), context);
+            }
+        } else {
+            read_current(reader, *out, context);
+        }
+    } else if constexpr (std::is_abstract_v<V>) {
+        throw_serialization_error(reader, std::string("Could not create an instance of type ") + type_name<V> +
+                                              ". Type is an abstract class and cannot be instantiated.");
+    } else if constexpr (std::same_as<T, std::optional<V>>) {
+        out.emplace(create_value<V>(reader, context));
+    } else if constexpr (std::same_as<T, std::shared_ptr<V>>) {
+        out = std::make_shared<V>(create_value<V>(reader, context));
+    } else {
+        out = std::make_unique<V>(create_value<V>(reader, context));
+    }
+}
+
+/// Reads an object, as the type its "$type" names if it has one, into a
+/// smart pointer or std::optional.
+template <typename T, typename V>
+void read_named_object(JsonReader& reader, T& out, const serialization_context& context) {
+    if constexpr (category_of<V> == type_category::object && !has_type_converter<V>) {
+        const registered_type* const type = read_metadata<V>(reader, context);
+        const started_object scope(*context.types);
+        if (type == nullptr) {
+            // As an object that doesn't name its type.
+            read_unnamed_object<T, V>(reader, out, context);
+            return;
+        }
+        if constexpr (std::same_as<T, std::optional<V>> || std::is_const_v<V>) {
+            throw_serialization_error(reader, "Type specified in JSON '" + type->name + "' is not compatible with '" +
+                                                  type_name<V> + "'.");
+        } else {
+            if constexpr (std::is_polymorphic_v<V>) {
+                if (out && type->type == typeid(*out)) {
+                    type->populate(reader, dynamic_cast<void*>(std::addressof(*out)), context);
+                    return;
+                }
+            }
+            void* const object = type->create(reader, context);
+            out = T(static_cast<V*>(type->as(typeid(V), object)));
+        }
+    }
 }
 
 /// What the JSON had for a property of an object being read.
@@ -643,6 +811,7 @@ void read_accessor(JsonReader& reader, void* object, const runtime_property& pro
                 return;
             }
         }
+        enter_value(context, property.type_name_handling, property.item_type_name_handling);
         M value = create_value<M>(reader, context);
         if constexpr (deeply_equality_comparable<M>() && std::is_default_constructible_v<M>) {
             const DefaultValueHandling handling = property.resolved_default_value_handling(context);
@@ -673,12 +842,13 @@ void read_extension_data(JsonReader& reader, void* object, const std::string& na
     if (!advance_for<V>(reader, context)) {
         throw_serialization_error(reader, "Unexpected end when deserializing object.");
     }
+    enter_value(context);
     map.insert_or_assign(name, create_value<V>(reader, context));
 }
 
 template <typename T>
 void read_object(JsonReader& reader, T& out, const serialization_context& context) {
-    if (reader.TokenType() != JsonToken::StartObject) {
+    if (!is_at_object(reader, context)) {
         if (reader.TokenType() == JsonToken::StartArray) {
             throw_serialization_error(reader, std::string("Cannot deserialize the current JSON array (e.g. [1,2,3]) "
                                                           "into type '") +
@@ -688,7 +858,8 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
         }
         throw_conversion_error<T>(reader);
     }
-    const int depth = reader.Depth() + 1;
+    bool more = begin_object<T>(reader, context);
+    const int depth = property_depth(reader);
     call_callbacks<OnDeserializing>(out);
     const runtime_object_contract& contract = runtime_contract_of<T>();
     const auto& properties = contract.properties();
@@ -699,7 +870,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
                has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate);
     });
     std::vector<presence> presences(track_presence ? properties.size() : 0, presence::none);
-    while (read_skipping_comments(reader)) {
+    for (; more; more = read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
             for (std::size_t i = 0; i < presences.size(); ++i) {
                 try {
@@ -776,17 +947,42 @@ void append_element(C& container, E&& element) {
     }
 }
 
+/// Goes to the array of an object {"$type":...,"$values":[...]}. Returns
+/// false if its value is null. Throws for any other object.
+template <typename T>
+bool read_wrapped_array(JsonReader& reader, const serialization_context& context) {
+    std::exception_ptr error;
+    try {
+        throw_needs_array(reader, type_name<T>);
+    } catch (...) {
+        error = std::current_exception();
+    }
+    if (read_metadata<T>(reader, context) != nullptr || reader.TokenType() != JsonToken::PropertyName ||
+        std::get<std::string>(reader.Value()) != "$values" || !read_skipping_comments(reader)) {
+        std::rethrow_exception(error);
+    }
+    if (reader.TokenType() != JsonToken::StartArray) {
+        std::rethrow_exception(error);
+    }
+    return true;
+}
+
 /// Reads a JSON array into a sequence. Growable sequences and sets keep
 /// what they hold and get the new elements added; a fixed-size array must
 /// get exactly as many elements as it has.
 template <typename T, typename Items>
 void read_sequence(JsonReader& reader, T& out, const serialization_context& context) {
-    if (reader.TokenType() != JsonToken::StartArray) {
-        if (reader.TokenType() == JsonToken::StartObject) {
-            throw_needs_array(reader, type_name<T>);
+    if (reader.TokenType() == JsonToken::StartObject) {
+        if (read_wrapped_array<T>(reader, context)) {
+            read_sequence<T, Items>(reader, out, context);
+            read_skipping_comments(reader); // the end of the object around it
         }
+        return;
+    }
+    if (reader.TokenType() != JsonToken::StartArray) {
         throw_conversion_error<T>(reader);
     }
+    const setting<TypeNameHandling> items = item_type_name_handling_of(context);
     using E = element_type_t<T>;
     const int depth = reader.Depth() + 1;
     std::size_t count = 0;
@@ -794,6 +990,7 @@ void read_sequence(JsonReader& reader, T& out, const serialization_context& cont
     std::optional<std::string> last_error_path;
     while (true) {
         try {
+            enter_value(context, items);
             if (!Items::template advance<E>(reader, context)) {
                 ended = true;
             } else if (reader.TokenType() == JsonToken::EndArray) {
@@ -871,7 +1068,7 @@ std::optional<K> key_from_string(std::string_view text) {
 /// value; the map's other entries stay.
 template <typename T, typename Items>
 void read_map(JsonReader& reader, T& out, const serialization_context& context) {
-    if (reader.TokenType() != JsonToken::StartObject) {
+    if (!is_at_object(reader, context)) {
         if (reader.TokenType() == JsonToken::StartArray) {
             throw_serialization_error(reader, std::string("Cannot deserialize the current JSON array (e.g. [1,2,3]) "
                                                           "into type '") +
@@ -883,8 +1080,10 @@ void read_map(JsonReader& reader, T& out, const serialization_context& context) 
     }
     using K = std::remove_cv_t<typename T::key_type>;
     using V = typename T::mapped_type;
-    const int depth = reader.Depth() + 1;
-    while (read_skipping_comments(reader)) {
+    const setting<TypeNameHandling> items = item_type_name_handling_of(context);
+    bool more = begin_object<T>(reader, context);
+    const int depth = property_depth(reader);
+    for (; more; more = read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
             return;
         }
@@ -898,6 +1097,7 @@ void read_map(JsonReader& reader, T& out, const serialization_context& context) 
             if (!Items::template advance<V>(reader, context)) {
                 throw_serialization_error(reader, "Unexpected end when deserializing value.");
             }
+            enter_value(context, items);
             V value = Items::template create<V>(reader, context);
             if constexpr (requires { out.insert_or_assign(*key, std::move(value)); }) {
                 out.insert_or_assign(*key, std::move(value));
@@ -1135,24 +1335,10 @@ void read_current(JsonReader& reader, T& out, const serialization_context& conte
             return;
         } else if (token == JsonToken::Null || token == JsonToken::Undefined) {
             out = T();
-        } else if (out) {
-            // An existing value is reused and filled in.
-            if (const registered_type* type = other_type_of(*out)) {
-                if constexpr (std::is_polymorphic_v<V> && !std::is_const_v<V>) {
-                    type->populate(reader, dynamic_cast<void*>(std::addressof(*out)), context);
-                }
-            } else {
-                read_current(reader, *out, context);
-            }
-        } else if constexpr (std::is_abstract_v<V>) {
-            throw_serialization_error(reader, std::string("Could not create an instance of type ") + type_name<V> +
-                                                  ". Type is an abstract class and cannot be instantiated.");
-        } else if constexpr (std::same_as<T, std::optional<V>>) {
-            out.emplace(create_value<V>(reader, context));
-        } else if constexpr (std::same_as<T, std::shared_ptr<V>>) {
-            out = std::make_shared<V>(create_value<V>(reader, context));
+        } else if (reads_named_type<V>(reader, context)) {
+            read_named_object<T, V>(reader, out, context);
         } else {
-            out = std::make_unique<V>(create_value<V>(reader, context));
+            read_unnamed_object<T, V>(reader, out, context);
         }
         return;
     } else if constexpr (category == type_category::token) {

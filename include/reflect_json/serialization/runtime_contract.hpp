@@ -58,6 +58,8 @@ struct runtime_property {
     setting<DefaultValueHandling> default_value_handling;
     setting<ObjectCreationHandling> object_creation_handling;
     setting<ReferenceLoopHandling> reference_loop_handling;
+    setting<TypeNameHandling> type_name_handling;
+    setting<TypeNameHandling> item_type_name_handling;
     /// Where the functions below look, from the start of the object: the
     /// member's own offset when they are shared by every member of its
     /// type, or 0 when they belong to this member and take the object.
@@ -531,6 +533,8 @@ runtime_property make_accessor_property() {
     property.default_value_handling = annotation.DefaultValueHandling;
     property.object_creation_handling = annotation.ObjectCreationHandling;
     property.reference_loop_handling = annotation.ReferenceLoopHandling;
+    property.type_name_handling = annotation.TypeNameHandling;
+    property.item_type_name_handling = annotation.ItemTypeNameHandling;
     if constexpr (has_getter) {
         property.write = &write_accessor<T, I>;
         property.is_null = &accessor_is_null<T, I>;
@@ -581,6 +585,8 @@ runtime_object_contract make_runtime_contract() {
         property.default_value_handling = annotation.DefaultValueHandling;
         property.object_creation_handling = annotation.ObjectCreationHandling;
         property.reference_loop_handling = annotation.ReferenceLoopHandling;
+        property.type_name_handling = annotation.TypeNameHandling;
+        property.item_type_name_handling = annotation.ItemTypeNameHandling;
         property.offset = summary.offset;
         if constexpr (summary.shared) {
             using M = std::remove_cv_t<typename[:std::meta::type_of(member):]>;

@@ -125,6 +125,28 @@ void write_at(JsonWriter& writer, const void* address, const serialization_conte
     write_value(writer, *static_cast<const M*>(address), context);
 }
 
+/// Whether the value being written gets its type's name: it may when the
+/// TypeNameHandling includes `kind`.
+inline bool writes_type_name(TypeNameHandling kind, const serialization_context& context) {
+    const TypeNameHandling handling = type_name_handling_of(context);
+    return has_flag(handling, kind) || (has_flag(handling, TypeNameHandling::Auto) && context.types != nullptr &&
+                                        context.types->differs);
+}
+
+/// Writes the property "$type" for T.
+template <typename T>
+void write_type_name(JsonWriter& writer, const serialization_context& context) {
+    writer.WritePropertyName("$type");
+    if (context.binder != nullptr) {
+        if (const auto name = context.binder->BindToName(typeid(T))) {
+            writer.WriteValue(std::string_view(*name));
+            return;
+        }
+    }
+    const registered_type* const type = type_registry::instance().find(typeid(T));
+    writer.WriteValue(type != nullptr ? std::string_view(type->name) : std::string_view(json_type_name<T>));
+}
+
 /// Counts an object as being written, for as long as the scope lasts.
 class writing_scope {
 public:
@@ -202,8 +224,12 @@ inline void end_failed_value(JsonWriter& writer, int depth) {
 template <typename T>
 void write_object(JsonWriter& writer, const T& value, const serialization_context& context) {
     const writing_scope scope(value, context);
+    const bool named = writes_type_name(TypeNameHandling::Objects, context);
     call_callbacks<OnSerializing>(value);
     writer.WriteStartObject();
+    if (named) {
+        write_type_name<T>(writer, context);
+    }
     const int depth = open_containers(writer);
     for (const runtime_property& property : runtime_contract_of<T>().properties()) {
         try {
@@ -241,6 +267,7 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
                 continue;
             }
             writer.WritePropertyName(property.property_name);
+            enter_value(context, property.type_name_handling, property.item_type_name_handling);
             property.write(writer, address, context);
         } catch (...) {
             if (!handle_write_error(writer, value, property.property_name, context)) {
@@ -278,6 +305,7 @@ void write_extension_data(JsonWriter& writer, const void* object, const serializ
     const auto strategy = naming_strategy_of<T>();
     for (const auto& [name, value] : static_cast<const T*>(object)->[:member:]) {
         writer.WritePropertyName(strategy.GetExtensionDataName(name));
+        enter_value(context);
         write_value(writer, value, context);
     }
 }
@@ -287,6 +315,7 @@ void write_tuple_item(JsonWriter& writer, const std::string& name, const M& item
                       const serialization_context& context) {
     if (!skips_loop(writer, item, context)) {
         writer.WritePropertyName(name);
+        enter_value(context);
         write_value(writer, item, context);
     }
 }
@@ -337,6 +366,9 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
             using V = std::remove_cvref_t<decltype(*value)>;
             if (const registered_type* type = other_type_of<V>(*value)) {
                 if constexpr (std::is_polymorphic_v<V>) {
+                    if (context.types != nullptr) {
+                        context.types->differs = true;
+                    }
                     type->write(writer, dynamic_cast<const void*>(std::addressof(*value)), context);
                 }
             } else {
@@ -361,6 +393,13 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         }
     } else if constexpr (category == type_category::sequence) {
         const writing_scope scope(value, context);
+        const bool named = writes_type_name(TypeNameHandling::Arrays, context);
+        const setting<TypeNameHandling> items = item_type_name_handling_of(context);
+        if (named) {
+            writer.WriteStartObject();
+            write_type_name<T>(writer, context);
+            writer.WritePropertyName("$values");
+        }
         writer.WriteStartArray();
         const int depth = open_containers(writer);
         std::size_t index = 0;
@@ -368,6 +407,7 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
             try {
                 const std::remove_cvref_t<decltype(item)>& element = item;
                 if (!skips_loop(writer, element, context)) {
+                    enter_value(context, items);
                     write_value(writer, element, context);
                 }
             } catch (...) {
@@ -379,14 +419,23 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
             ++index;
         }
         writer.WriteEndArray();
+        if (named) {
+            writer.WriteEndObject();
+        }
     } else if constexpr (category == type_category::map) {
         const writing_scope scope(value, context);
+        const bool named = writes_type_name(TypeNameHandling::Objects, context);
+        const setting<TypeNameHandling> items = item_type_name_handling_of(context);
         writer.WriteStartObject();
+        if (named) {
+            write_type_name<T>(writer, context);
+        }
         const int depth = open_containers(writer);
         for (const auto& [key, item] : value) {
             try {
                 if (!skips_loop(writer, item, context)) {
                     writer.WritePropertyName(key_to_string(key));
+                    enter_value(context, items);
                     write_value(writer, item, context);
                 }
             } catch (...) {
@@ -528,6 +577,19 @@ public:
     }
     void ReferenceLoopHandling(reflect_json::ReferenceLoopHandling value) noexcept { reference_loop_handling_ = value; }
 
+    /// Whether type names are written and read. The default is
+    /// TypeNameHandling::None; a member's JsonProperty setting wins.
+    [[nodiscard]] reflect_json::TypeNameHandling TypeNameHandling() const noexcept { return type_name_handling_; }
+    void TypeNameHandling(reflect_json::TypeNameHandling value) noexcept { type_name_handling_ = value; }
+
+    /// What chooses the names of types, or null for the registered names.
+    [[nodiscard]] const std::shared_ptr<const reflect_json::SerializationBinder>& SerializationBinder() const noexcept {
+        return binder_;
+    }
+    void SerializationBinder(std::shared_ptr<const reflect_json::SerializationBinder> value) noexcept {
+        binder_ = std::move(value);
+    }
+
     /// The function called with errors, or an empty one.
     [[nodiscard]] const std::function<void(ErrorEventArgs&)>& Error() const noexcept { return error_; }
     void Error(std::function<void(ErrorEventArgs&)> value) noexcept { error_ = std::move(value); }
@@ -595,6 +657,8 @@ public:
         context.errors = &errors;
         std::vector<ObjectReference> writing;
         context.writing = &writing;
+        detail::type_state types;
+        context.types = &types;
         const writer_scope scope(writer, *this);
         const int depth = detail::open_containers(writer);
         try {
@@ -750,6 +814,12 @@ private:
         if (settings.ReferenceLoopHandling) {
             reference_loop_handling_ = *settings.ReferenceLoopHandling;
         }
+        if (settings.TypeNameHandling) {
+            type_name_handling_ = *settings.TypeNameHandling;
+        }
+        if (settings.SerializationBinder) {
+            binder_ = settings.SerializationBinder;
+        }
         if (settings.Error) {
             error_ = settings.Error;
         }
@@ -764,7 +834,9 @@ private:
                 .null_value_handling = null_value_handling_,
                 .default_value_handling = default_value_handling_,
                 .missing_member_handling = missing_member_handling_,
-                .reference_loop_handling = reference_loop_handling_};
+                .reference_loop_handling = reference_loop_handling_,
+                .type_name_handling = type_name_handling_,
+                .binder = binder_.get()};
     }
 
     template <typename T>
@@ -774,6 +846,8 @@ private:
         const JsonSerializer inner = for_converters();
         detail::serialization_context context = this->context(&inner);
         context.errors = &errors;
+        detail::type_state types;
+        context.types = &types;
         if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader, context)) {
             if constexpr (category_of<T> == type_category::nullable) {
                 return T{};
@@ -790,6 +864,8 @@ private:
         const JsonSerializer inner = for_converters();
         detail::serialization_context context = this->context(&inner);
         context.errors = &errors;
+        detail::type_state types;
+        context.types = &types;
         while (reader.TokenType() == JsonToken::None || reader.TokenType() == JsonToken::Comment) {
             if (!reader.Read()) {
                 detail::throw_serialization_error(reader, "No JSON content found.");
@@ -834,6 +910,8 @@ private:
     reflect_json::NullValueHandling null_value_handling_ = reflect_json::NullValueHandling::Include;
     reflect_json::DefaultValueHandling default_value_handling_ = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
+    reflect_json::TypeNameHandling type_name_handling_ = reflect_json::TypeNameHandling::None;
+    std::shared_ptr<const reflect_json::SerializationBinder> binder_;
     reflect_json::ReferenceLoopHandling reference_loop_handling_ = reflect_json::ReferenceLoopHandling::Error;
     std::vector<std::shared_ptr<const JsonConverter<>>> converters_;
 };

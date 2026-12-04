@@ -6,6 +6,7 @@
 #include <reflect_json/serialization/error_handling.hpp>
 #include <reflect_json/serialization/setting.hpp>
 #include <reflect_json/serialization/json_converter.hpp>
+#include <reflect_json/serialization/serialization_binder.hpp>
 #include <reflect_json/serialization/setting_enums.hpp>
 
 #include <functional>
@@ -53,6 +54,13 @@ struct JsonSerializerSettings {
     /// JsonProperty setting wins.
     std::optional<reflect_json::ReferenceLoopHandling> ReferenceLoopHandling = {};
 
+    /// Whether type names are written and read. Unset means
+    /// TypeNameHandling::None. A member's JsonProperty setting wins.
+    std::optional<reflect_json::TypeNameHandling> TypeNameHandling = {};
+
+    /// Chooses the names of types, in place of the registered ones.
+    std::shared_ptr<const reflect_json::SerializationBinder> SerializationBinder = {};
+
     /// What numbers with a decimal point or an exponent are read as where
     /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
     std::optional<reflect_json::FloatParseHandling> FloatParseHandling = {};
@@ -91,6 +99,19 @@ class JsonSerializer;
 
 namespace detail {
 
+/// What a value being read or written needs to know from where it is.
+struct type_state {
+    /// The TypeNameHandling of the member that holds the value.
+    setting<TypeNameHandling> member;
+    /// And that of the value's elements.
+    setting<TypeNameHandling> items;
+    /// Writing: the value's type isn't the one that reading expects.
+    bool differs = false;
+    /// Reading: the reader has passed the start of the object and any
+    /// metadata, and is on the first property or the object's end.
+    bool object_started = false;
+};
+
 /// The settings of one serialization call, resolved, as the read and write
 /// functions see them.
 struct serialization_context {
@@ -102,6 +123,9 @@ struct serialization_context {
     reflect_json::DefaultValueHandling default_value_handling = reflect_json::DefaultValueHandling::Include;
     reflect_json::MissingMemberHandling missing_member_handling = reflect_json::MissingMemberHandling::Ignore;
     reflect_json::ReferenceLoopHandling reference_loop_handling = reflect_json::ReferenceLoopHandling::Error;
+    reflect_json::TypeNameHandling type_name_handling = reflect_json::TypeNameHandling::None;
+    const reflect_json::SerializationBinder* binder = nullptr;
+    type_state* types = nullptr;
     /// The objects being written, outermost first. Null if not tracked.
     std::vector<ObjectReference>* writing = nullptr;
     /// The call's error handling. Null if errors are only thrown.
@@ -112,6 +136,31 @@ struct serialization_context {
 /// Whether `value` includes `flag` (Ignore or Populate).
 constexpr bool has_flag(DefaultValueHandling value, DefaultValueHandling flag) noexcept {
     return (static_cast<int>(value) & static_cast<int>(flag)) == static_cast<int>(flag);
+}
+
+/// Whether `value` includes `flag`.
+constexpr bool has_flag(TypeNameHandling value, TypeNameHandling flag) noexcept {
+    return (static_cast<int>(value) & static_cast<int>(flag)) != 0;
+}
+
+/// Says where the next value is: in a member with these settings, or
+/// (without any) somewhere else.
+inline void enter_value(const serialization_context& context, setting<TypeNameHandling> member = {},
+                        setting<TypeNameHandling> items = {}) {
+    if (context.types != nullptr) {
+        *context.types = {.member = member, .items = items};
+    }
+}
+
+/// The TypeNameHandling for the value being read or written.
+inline TypeNameHandling type_name_handling_of(const serialization_context& context) {
+    return context.types != nullptr ? context.types->member.value_or(context.type_name_handling)
+                                    : context.type_name_handling;
+}
+
+/// The TypeNameHandling for the elements of the value being read or written.
+inline setting<TypeNameHandling> item_type_name_handling_of(const serialization_context& context) {
+    return context.types != nullptr ? context.types->items : setting<TypeNameHandling>{};
 }
 
 /// The function behind JsonConvert::DefaultSettings(); empty by default.

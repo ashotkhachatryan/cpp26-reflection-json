@@ -37,6 +37,9 @@ struct JsonProperty {
     detail::setting<reflect_json::DefaultValueHandling> DefaultValueHandling = {};
     detail::setting<reflect_json::ObjectCreationHandling> ObjectCreationHandling = {};
     detail::setting<reflect_json::ReferenceLoopHandling> ReferenceLoopHandling = {};
+    detail::setting<reflect_json::TypeNameHandling> TypeNameHandling = {};
+    /// The TypeNameHandling for the elements of a collection.
+    detail::setting<reflect_json::TypeNameHandling> ItemTypeNameHandling = {};
 };
 
 /// Leaves a member out of serialization entirely.

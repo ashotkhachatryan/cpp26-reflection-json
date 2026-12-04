@@ -202,6 +202,7 @@ void read_parameter(JsonReader& reader, parameter_values_t<T>& values, const ser
         context.null_value_handling == NullValueHandling::Ignore) {
         return;
     }
+    enter_value(context);
     std::get<I>(values).emplace(create_value<P>(reader, context));
 }
 
@@ -245,7 +246,7 @@ inline constexpr auto constructors_by_count = []<std::size_t... K>(std::index_se
 /// positions within that value).
 template <typename T>
 T read_with_constructor(JsonReader& reader, const serialization_context& context) {
-    if (reader.TokenType() != JsonToken::StartObject) {
+    if (!is_at_object(reader, context)) {
         if (reader.TokenType() == JsonToken::StartArray) {
             throw_serialization_error(reader, std::string("Cannot deserialize the current JSON array (e.g. [1,2,3]) "
                                                           "into type '") +
@@ -280,9 +281,10 @@ T read_with_constructor(JsonReader& reader, const serialization_context& context
     // And the properties for the extension data, with their names.
     std::vector<std::pair<std::string, std::string>> extension;
     bool ended = false;
-    const int depth = reader.Depth() + 1;
+    bool more = begin_object<T>(reader, context);
+    const int depth = property_depth(reader);
     T* const none = nullptr; // there is no object until it is constructed
-    while (read_skipping_comments(reader)) {
+    for (; more; more = read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
             ended = true;
             break;
