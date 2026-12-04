@@ -74,6 +74,7 @@ add_executable(reflect_json_tests
   serialization/time_text_test.cpp
   serialization/type_category_test.cpp
   serialization/variant_test.cpp
+  serialization/references_test.cpp
   serialization/type_name_test.cpp
   serialization/type_registry_test.cpp
   serialization/write_errors_test.cpp

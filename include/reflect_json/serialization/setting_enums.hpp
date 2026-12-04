@@ -78,4 +78,19 @@ enum class MetadataPropertyHandling {
     Ignore = 2,    ///< They are ordinary properties.
 };
 
+/// Whether objects that several std::shared_ptrs share are written once, with
+/// an "$id", and as {"$ref":...} after that. As flags. References are always
+/// read, into std::shared_ptr.
+enum class PreserveReferencesHandling {
+    None = 0,    ///< Every pointer writes the object again.
+    Objects = 1, ///< For what is written as a JSON object.
+    Arrays = 2,  ///< For what is written as a JSON array.
+    All = 3,     ///< For both.
+};
+
+[[nodiscard]] constexpr PreserveReferencesHandling operator|(PreserveReferencesHandling a,
+                                                             PreserveReferencesHandling b) noexcept {
+    return static_cast<PreserveReferencesHandling>(static_cast<int>(a) | static_cast<int>(b));
+}
+
 } // namespace reflect_json

@@ -36,6 +36,12 @@ constexpr bool equals_ignoring_ascii_case(std::string_view a, std::string_view b
 struct written_reference {
     ObjectReference object;
     const char* type_name = "";
+    /// Whether a std::shared_ptr points to it, so that it may be shared.
+    bool shared = false;
+    /// Whether it is written as a JSON array.
+    bool array = false;
+    /// The class's own IsReference.
+    setting<bool> is_reference;
 };
 
 /// One JSON property of a class.
@@ -60,6 +66,9 @@ struct runtime_property {
     setting<ReferenceLoopHandling> reference_loop_handling;
     setting<TypeNameHandling> type_name_handling;
     setting<TypeNameHandling> item_type_name_handling;
+    setting<ReferenceLoopHandling> item_reference_loop_handling;
+    setting<bool> is_reference;
+    setting<bool> item_is_reference;
     /// Where the functions below look, from the start of the object: the
     /// member's own offset when they are shared by every member of its
     /// type, or 0 when they belong to this member and take the object.
@@ -98,6 +107,16 @@ struct runtime_property {
         return static_cast<const char*>(object) + offset;
     }
     [[nodiscard]] void* address_in(void* object) const noexcept { return static_cast<char*>(object) + offset; }
+
+    /// What the property's value needs to know.
+    [[nodiscard]] type_state value_state() const {
+        return {.member = type_name_handling,
+                .items = item_type_name_handling,
+                .loop = reference_loop_handling,
+                .item_loop = item_reference_loop_handling,
+                .is_reference = is_reference,
+                .item_is_reference = item_is_reference};
+    }
 
     /// The NullValueHandling for this property: its own, else the call's.
     [[nodiscard]] reflect_json::NullValueHandling
@@ -211,6 +230,21 @@ consteval bool may_loop() {
     }
 }
 
+template <typename M>
+inline constexpr bool is_shared_ptr = false;
+template <typename V>
+inline constexpr bool is_shared_ptr<std::shared_ptr<V>> = true;
+
+/// The IsReference of V's JsonObject, if V is a class with one.
+template <typename V>
+consteval setting<bool> class_is_reference() {
+    if constexpr (category_of<V> == type_category::object) {
+        return json_object_of(^^V).IsReference;
+    } else {
+        return {};
+    }
+}
+
 /// An object's most derived address and type.
 template <typename V>
 ObjectReference reference_to(const V& value) {
@@ -227,7 +261,8 @@ written_reference pointee(const M& pointer) {
     if constexpr (may_loop<M>()) {
         using V = std::remove_cvref_t<decltype(*pointer)>;
         if (pointer) {
-            return {reference_to<V>(*pointer), type_name<V>};
+            return {reference_to<V>(*pointer), type_name<V>, is_shared_ptr<M>, category_of<V> == type_category::sequence,
+                    class_is_reference<V>()};
         }
     }
     return {};
@@ -535,6 +570,9 @@ runtime_property make_accessor_property() {
     property.reference_loop_handling = annotation.ReferenceLoopHandling;
     property.type_name_handling = annotation.TypeNameHandling;
     property.item_type_name_handling = annotation.ItemTypeNameHandling;
+    property.item_reference_loop_handling = annotation.ItemReferenceLoopHandling;
+    property.is_reference = annotation.IsReference;
+    property.item_is_reference = annotation.ItemIsReference;
     if constexpr (has_getter) {
         property.write = &write_accessor<T, I>;
         property.is_null = &accessor_is_null<T, I>;
@@ -587,6 +625,9 @@ runtime_object_contract make_runtime_contract() {
         property.reference_loop_handling = annotation.ReferenceLoopHandling;
         property.type_name_handling = annotation.TypeNameHandling;
         property.item_type_name_handling = annotation.ItemTypeNameHandling;
+        property.item_reference_loop_handling = annotation.ItemReferenceLoopHandling;
+        property.is_reference = annotation.IsReference;
+        property.item_is_reference = annotation.ItemIsReference;
         property.offset = summary.offset;
         if constexpr (summary.shared) {
             using M = std::remove_cv_t<typename[:std::meta::type_of(member):]>;

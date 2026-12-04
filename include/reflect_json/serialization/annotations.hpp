@@ -40,6 +40,13 @@ struct JsonProperty {
     detail::setting<reflect_json::TypeNameHandling> TypeNameHandling = {};
     /// The TypeNameHandling for the elements of a collection.
     detail::setting<reflect_json::TypeNameHandling> ItemTypeNameHandling = {};
+    /// The ReferenceLoopHandling for the elements of a collection.
+    detail::setting<reflect_json::ReferenceLoopHandling> ItemReferenceLoopHandling = {};
+    /// Whether what a std::shared_ptr points to is written with an "$id" the
+    /// first time, and as {"$ref":...} after that.
+    detail::setting<bool> IsReference = {};
+    /// The same for the elements of a collection.
+    detail::setting<bool> ItemIsReference = {};
 };
 
 /// Leaves a member out of serialization entirely.
@@ -92,6 +99,10 @@ struct JsonObject {
     /// What happens to a JSON property that matches no member, in place
     /// of the call's setting.
     detail::setting<reflect_json::MissingMemberHandling> MissingMemberHandling = {};
+    /// Whether objects in a std::shared_ptr are written with an "$id" the
+    /// first time, and as {"$ref":...} after that. A member's JsonProperty
+    /// setting wins.
+    detail::setting<bool> IsReference = {};
     /// A function that creates the class for reading, as `^^make_thing`:
     /// it takes no arguments and returns the class. Reading then fills the
     /// new value in, in place of choosing a constructor.

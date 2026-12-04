@@ -168,13 +168,74 @@ private:
     std::vector<ObjectReference>* writing_;
 };
 
+/// Whether an object gets an id, and is referred to when met again.
+inline bool preserves_reference(const written_reference& reference, setting<bool> member,
+                                const serialization_context& context) {
+    if (!reference.shared || context.written == nullptr) {
+        return false;
+    }
+    const int kind = static_cast<int>(reference.array ? PreserveReferencesHandling::Arrays
+                                                      : PreserveReferencesHandling::Objects);
+    return member.value_or(reference.is_reference.value_or(
+        (static_cast<int>(context.preserve_references_handling) & kind) != 0));
+}
+
+/// The new id of the value being written, or null if it doesn't get one.
+inline const std::string* take_id(const serialization_context& context) {
+    if (context.types == nullptr || context.types->needs_id.Address == nullptr) {
+        return nullptr;
+    }
+    const ObjectReference object = std::exchange(context.types->needs_id, {});
+    return &context.written->add(object);
+}
+
+/// Writes the property "$id", if there is an id.
+inline void write_id(JsonWriter& writer, const std::string* id) {
+    if (id != nullptr) {
+        writer.WritePropertyName("$id");
+        writer.WriteValue(std::string_view(*id));
+    }
+}
+
+/// Writes a reference in place of what a pointer leads to, if that has been
+/// written. If it is to get an id, the next value written takes it.
+template <typename T>
+bool writes_reference(JsonWriter& writer, const T& pointer, const serialization_context& context) {
+    if constexpr (is_shared_ptr<T> && may_loop<T>()) {
+        using V = std::remove_cvref_t<decltype(*pointer)>;
+        if constexpr (category_of<V> != type_category::tuple) {
+            if (context.types == nullptr) {
+                return false;
+            }
+            const written_reference reference = pointee(pointer);
+            if (!preserves_reference(reference, context.types->is_reference, context)) {
+                return false;
+            }
+            if (const std::string* const id = context.written->find(reference.object)) {
+                writer.WriteStartObject();
+                writer.WritePropertyName("$ref");
+                writer.WriteValue(std::string_view(*id));
+                writer.WriteEndObject();
+                return true;
+            }
+            context.types->needs_id = reference.object;
+        }
+    }
+    return false;
+}
+
 /// Whether to leave out a pointer because it leads back to an object that
 /// is being written. Throws if that is an error.
 inline bool skips_loop(const JsonWriter& writer, const written_reference& reference, const std::string* property,
-                       ReferenceLoopHandling handling, const serialization_context& context) {
+                       const type_state& state, const serialization_context& context) {
+    const ReferenceLoopHandling handling = state.loop.value_or(context.reference_loop_handling);
     if (reference.object.Address == nullptr || context.writing == nullptr ||
         handling == ReferenceLoopHandling::Serialize) {
         return false;
+    }
+    if (preserves_reference(reference, state.is_reference, context) &&
+        context.written->find(reference.object) != nullptr) {
+        return false; // written as a reference
     }
     const bool found = std::ranges::any_of(*context.writing, [&](const ObjectReference& other) {
         return other.Address == reference.object.Address && *other.Type == *reference.object.Type;
@@ -190,9 +251,10 @@ inline bool skips_loop(const JsonWriter& writer, const written_reference& refere
 
 /// skips_loop() for an element or an entry.
 template <typename M>
-bool skips_loop(const JsonWriter& writer, const M& value, const serialization_context& context) {
+bool skips_loop(const JsonWriter& writer, const M& value, const serialization_context& context,
+                const type_state& state = {}) {
     if constexpr (may_loop<M>()) {
-        return skips_loop(writer, pointee(value), nullptr, context.reference_loop_handling, context);
+        return skips_loop(writer, pointee(value), nullptr, state, context);
     } else {
         return false;
     }
@@ -225,8 +287,10 @@ template <typename T>
 void write_object(JsonWriter& writer, const T& value, const serialization_context& context) {
     const writing_scope scope(value, context);
     const bool named = writes_type_name(TypeNameHandling::Objects, context);
+    const std::string* const id = take_id(context);
     call_callbacks<OnSerializing>(value);
     writer.WriteStartObject();
+    write_id(writer, id);
     if (named) {
         write_type_name<T>(writer, context);
     }
@@ -263,11 +327,11 @@ void write_object(JsonWriter& writer, const T& value, const serialization_contex
             }
             if (property.reference != nullptr &&
                 skips_loop(writer, property.reference(address), &property.property_name,
-                           property.reference_loop_handling.value_or(context.reference_loop_handling), context)) {
+                           property.value_state(), context)) {
                 continue;
             }
             writer.WritePropertyName(property.property_name);
-            enter_value(context, property.type_name_handling, property.item_type_name_handling);
+            enter_value(context, property.value_state());
             property.write(writer, address, context);
         } catch (...) {
             if (!handle_write_error(writer, value, property.property_name, context)) {
@@ -364,6 +428,9 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
     } else if constexpr (category == type_category::nullable) {
         if (value) {
             using V = std::remove_cvref_t<decltype(*value)>;
+            if (writes_reference(writer, value, context)) {
+                return;
+            }
             if (const registered_type* type = other_type_of<V>(*value)) {
                 if constexpr (std::is_polymorphic_v<V>) {
                     if (context.types != nullptr) {
@@ -394,10 +461,15 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
     } else if constexpr (category == type_category::sequence) {
         const writing_scope scope(value, context);
         const bool named = writes_type_name(TypeNameHandling::Arrays, context);
-        const setting<TypeNameHandling> items = item_type_name_handling_of(context);
-        if (named) {
+        const type_state items = element_state_of(context);
+        const std::string* const id = take_id(context);
+        const bool wrapped = named || id != nullptr;
+        if (wrapped) {
             writer.WriteStartObject();
-            write_type_name<T>(writer, context);
+            write_id(writer, id);
+            if (named) {
+                write_type_name<T>(writer, context);
+            }
             writer.WritePropertyName("$values");
         }
         writer.WriteStartArray();
@@ -406,7 +478,7 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
         for (auto&& item : value) {
             try {
                 const std::remove_cvref_t<decltype(item)>& element = item;
-                if (!skips_loop(writer, element, context)) {
+                if (!skips_loop(writer, element, context, items)) {
                     enter_value(context, items);
                     write_value(writer, element, context);
                 }
@@ -419,21 +491,23 @@ void write_value(JsonWriter& writer, const T& value, const serialization_context
             ++index;
         }
         writer.WriteEndArray();
-        if (named) {
+        if (wrapped) {
             writer.WriteEndObject();
         }
     } else if constexpr (category == type_category::map) {
         const writing_scope scope(value, context);
         const bool named = writes_type_name(TypeNameHandling::Objects, context);
-        const setting<TypeNameHandling> items = item_type_name_handling_of(context);
+        const type_state items = element_state_of(context);
+        const std::string* const id = take_id(context);
         writer.WriteStartObject();
+        write_id(writer, id);
         if (named) {
             write_type_name<T>(writer, context);
         }
         const int depth = open_containers(writer);
         for (const auto& [key, item] : value) {
             try {
-                if (!skips_loop(writer, item, context)) {
+                if (!skips_loop(writer, item, context, items)) {
                     writer.WritePropertyName(key_to_string(key));
                     enter_value(context, items);
                     write_value(writer, item, context);
@@ -582,6 +656,15 @@ public:
     [[nodiscard]] reflect_json::TypeNameHandling TypeNameHandling() const noexcept { return type_name_handling_; }
     void TypeNameHandling(reflect_json::TypeNameHandling value) noexcept { type_name_handling_ = value; }
 
+    /// Whether shared objects are written once and then referred to. The
+    /// default is PreserveReferencesHandling::None; IsReference wins.
+    [[nodiscard]] reflect_json::PreserveReferencesHandling PreserveReferencesHandling() const noexcept {
+        return preserve_references_handling_;
+    }
+    void PreserveReferencesHandling(reflect_json::PreserveReferencesHandling value) noexcept {
+        preserve_references_handling_ = value;
+    }
+
     /// How metadata properties such as "$type" are found. The default is
     /// MetadataPropertyHandling::Default.
     [[nodiscard]] reflect_json::MetadataPropertyHandling MetadataPropertyHandling() const noexcept {
@@ -668,6 +751,8 @@ public:
         context.writing = &writing;
         detail::type_state types;
         context.types = &types;
+        detail::written_references written;
+        context.written = &written;
         const writer_scope scope(writer, *this);
         const int depth = detail::open_containers(writer);
         try {
@@ -826,6 +911,9 @@ private:
         if (settings.TypeNameHandling) {
             type_name_handling_ = *settings.TypeNameHandling;
         }
+        if (settings.PreserveReferencesHandling) {
+            preserve_references_handling_ = *settings.PreserveReferencesHandling;
+        }
         if (settings.MetadataPropertyHandling) {
             metadata_property_handling_ = *settings.MetadataPropertyHandling;
         }
@@ -849,7 +937,8 @@ private:
                 .reference_loop_handling = reference_loop_handling_,
                 .type_name_handling = type_name_handling_,
                 .binder = binder_.get(),
-                .metadata_property_handling = metadata_property_handling_};
+                .metadata_property_handling = metadata_property_handling_,
+                .preserve_references_handling = preserve_references_handling_};
     }
 
     template <typename T>
@@ -861,6 +950,8 @@ private:
         context.errors = &errors;
         detail::type_state types;
         context.types = &types;
+        detail::read_references read;
+        context.read = &read;
         if (reader.TokenType() == JsonToken::None && !detail::advance_for<T>(reader, context)) {
             if constexpr (category_of<T> == type_category::nullable) {
                 return T{};
@@ -895,6 +986,8 @@ private:
         context.errors = &errors;
         detail::type_state types;
         context.types = &types;
+        detail::read_references read;
+        context.read = &read;
         while (reader.TokenType() == JsonToken::None || reader.TokenType() == JsonToken::Comment) {
             if (!reader.Read()) {
                 detail::throw_serialization_error(reader, "No JSON content found.");
@@ -954,6 +1047,8 @@ private:
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
     reflect_json::TypeNameHandling type_name_handling_ = reflect_json::TypeNameHandling::None;
     std::shared_ptr<const reflect_json::SerializationBinder> binder_;
+    reflect_json::PreserveReferencesHandling preserve_references_handling_ =
+        reflect_json::PreserveReferencesHandling::None;
     reflect_json::MetadataPropertyHandling metadata_property_handling_ =
         reflect_json::MetadataPropertyHandling::Default;
     reflect_json::ReferenceLoopHandling reference_loop_handling_ = reflect_json::ReferenceLoopHandling::Error;

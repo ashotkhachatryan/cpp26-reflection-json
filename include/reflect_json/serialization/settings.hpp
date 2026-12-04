@@ -6,6 +6,7 @@
 #include <reflect_json/serialization/error_handling.hpp>
 #include <reflect_json/serialization/setting.hpp>
 #include <reflect_json/serialization/json_converter.hpp>
+#include <reflect_json/serialization/references.hpp>
 #include <reflect_json/serialization/serialization_binder.hpp>
 #include <reflect_json/serialization/setting_enums.hpp>
 
@@ -65,6 +66,10 @@ struct JsonSerializerSettings {
     /// MetadataPropertyHandling::Default.
     std::optional<reflect_json::MetadataPropertyHandling> MetadataPropertyHandling = {};
 
+    /// Whether shared objects are written once and then referred to. Unset
+    /// means PreserveReferencesHandling::None. IsReference wins.
+    std::optional<reflect_json::PreserveReferencesHandling> PreserveReferencesHandling = {};
+
     /// What numbers with a decimal point or an exponent are read as where
     /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
     std::optional<reflect_json::FloatParseHandling> FloatParseHandling = {};
@@ -106,9 +111,16 @@ namespace detail {
 /// What a value being read or written needs to know from where it is.
 struct type_state {
     /// The TypeNameHandling of the member that holds the value.
-    setting<TypeNameHandling> member;
+    setting<TypeNameHandling> member = {};
     /// And that of the value's elements.
-    setting<TypeNameHandling> items;
+    setting<TypeNameHandling> items = {};
+    /// The same for what happens to loops, and for references.
+    setting<ReferenceLoopHandling> loop = {};
+    setting<ReferenceLoopHandling> item_loop = {};
+    setting<bool> is_reference = {};
+    setting<bool> item_is_reference = {};
+    /// Writing: what the value is shared as, if it is to have an id.
+    ObjectReference needs_id = {};
     /// Writing: the value's type isn't the one that reading expects.
     bool differs = false;
     /// Reading: the reader has passed the start of the object and any
@@ -131,6 +143,10 @@ struct serialization_context {
     const reflect_json::SerializationBinder* binder = nullptr;
     reflect_json::MetadataPropertyHandling metadata_property_handling = reflect_json::MetadataPropertyHandling::Default;
     type_state* types = nullptr;
+    reflect_json::PreserveReferencesHandling preserve_references_handling =
+        reflect_json::PreserveReferencesHandling::None;
+    written_references* written = nullptr;
+    read_references* read = nullptr;
     /// The objects being written, outermost first. Null if not tracked.
     std::vector<ObjectReference>* writing = nullptr;
     /// The call's error handling. Null if errors are only thrown.
@@ -150,10 +166,9 @@ constexpr bool has_flag(TypeNameHandling value, TypeNameHandling flag) noexcept 
 
 /// Says where the next value is: in a member with these settings, or
 /// (without any) somewhere else.
-inline void enter_value(const serialization_context& context, setting<TypeNameHandling> member = {},
-                        setting<TypeNameHandling> items = {}) {
+inline void enter_value(const serialization_context& context, const type_state& state = {}) {
     if (context.types != nullptr) {
-        *context.types = {.member = member, .items = items};
+        *context.types = state;
     }
 }
 
@@ -163,9 +178,14 @@ inline TypeNameHandling type_name_handling_of(const serialization_context& conte
                                     : context.type_name_handling;
 }
 
-/// The TypeNameHandling for the elements of the value being read or written.
-inline setting<TypeNameHandling> item_type_name_handling_of(const serialization_context& context) {
-    return context.types != nullptr ? context.types->items : setting<TypeNameHandling>{};
+/// What the elements of the value being read or written need to know.
+inline type_state element_state_of(const serialization_context& context) {
+    if (context.types == nullptr) {
+        return {};
+    }
+    return {.member = context.types->items,
+            .loop = context.types->item_loop,
+            .is_reference = context.types->item_is_reference};
 }
 
 /// The function behind JsonConvert::DefaultSettings(); empty by default.

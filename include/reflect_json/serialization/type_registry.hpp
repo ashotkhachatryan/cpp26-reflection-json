@@ -76,7 +76,7 @@ registered_type make_registered_type(std::string name) {
                   "reflect_json: RegisterType needs a type that isn't const, a pointer or a reference");
     static_assert(!std::is_abstract_v<T>, "reflect_json: an abstract class can't be registered");
     registered_type type{std::move(name), typeid(T), {}, &write_registered<T>, &create_registered<T>,
-                         &populate_registered<T>,
+                         can_make<T>() ? &make_object<T> : nullptr, &populate_registered<T>,
                          [](void* object) { delete static_cast<T*>(object); }};
     type.bases.push_back({typeid(T), &upcast<T, T>});
     [&]<std::size_t... I>(std::index_sequence<I...>) {

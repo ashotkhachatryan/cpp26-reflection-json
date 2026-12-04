@@ -452,4 +452,127 @@ T create_value(JsonReader& reader, const serialization_context& context) {
     }
 }
 
+/// Whether a T can be created before its JSON is read.
+template <typename T>
+consteval bool can_make() {
+    if constexpr (category_of<T> == type_category::object) {
+        if constexpr (std::is_abstract_v<T>) {
+            return false;
+        } else if constexpr (factory_of<T> != std::meta::info{}) {
+            return true;
+        } else {
+            return constructor_error<T>[0] == '\0' && !uses_constructor<T>;
+        }
+    } else {
+        return std::is_default_constructible_v<T>;
+    }
+}
+
+/// Creates a T to be read into.
+template <typename T>
+T* make_new() {
+    if constexpr (category_of<T> == type_category::object) {
+        if constexpr (factory_of<T> != std::meta::info{}) {
+            return new T([:factory_of<T>:]());
+        } else {
+            return new T{};
+        }
+    } else {
+        return new T{};
+    }
+}
+
+template <typename T>
+void* make_object() {
+    if constexpr (can_make<T>()) {
+        return make_new<T>();
+    } else {
+        return nullptr;
+    }
+}
+
+/// Reads an object with an id, one that refers to an id, or one that names
+/// its type, into a std::shared_ptr.
+template <typename T, typename V>
+void read_shared_object(JsonReader& reader, T& out, const serialization_context& context) {
+    if constexpr (std::same_as<T, std::shared_ptr<V>> && !std::is_const_v<V> && !std::is_array_v<V>) {
+        const object_metadata metadata = read_metadata<V>(reader, context, true);
+        if (metadata.reference) {
+            const auto found = context.read->find(*metadata.reference);
+            if (found == context.read->end()) {
+                out = nullptr;
+                return;
+            }
+            void* const object = found->second.as(typeid(V));
+            if (object == nullptr) {
+                throw_serialization_error(reader, "Object reference '" + *metadata.reference +
+                                                      "' is not compatible with '" + type_name<V> + "'.");
+            }
+            out = std::shared_ptr<V>(found->second.owner, static_cast<V*>(object));
+            return;
+        }
+        const auto remember = [&](const std::shared_ptr<V>& object, const registered_type* type) {
+            if (!metadata.id) {
+                return;
+            }
+            read_reference reference{object, &typeid(V), object.get(), type_registry::instance().find(typeid(V))};
+            if constexpr (std::is_polymorphic_v<V>) {
+                if (type != nullptr) {
+                    reference.address = dynamic_cast<void*>(object.get());
+                    reference.type = &typeid(*object);
+                    reference.registered = type;
+                }
+            }
+            if (!context.read->try_emplace(*metadata.id, std::move(reference)).second) {
+                throw_serialization_error(reader, "Error reading object reference '" + *metadata.id + "'.");
+            }
+        };
+        if constexpr (category_of<V> == type_category::sequence) {
+            if (reader.TokenType() != JsonToken::PropertyName ||
+                std::get<std::string>(reader.Value()) != "$values") {
+                throw_needs_array(reader, type_name<V>);
+            }
+            read_metadata_value(reader);
+            if (reader.TokenType() != JsonToken::StartArray) {
+                throw_needs_array(reader, type_name<V>);
+            }
+            if constexpr (can_make<V>()) {
+                std::shared_ptr<V> object = out ? out : std::shared_ptr<V>(make_new<V>());
+                remember(object, nullptr);
+                read_current(reader, *object, context);
+                out = std::move(object);
+            } else {
+                read_unnamed_object<T, V>(reader, out, context);
+                remember(out, nullptr);
+            }
+            read_skipping_comments(reader); // the end of the object around it
+        } else {
+            const started_object scope(*context.types);
+            const registered_type* const other = out ? other_type_of(*out) : nullptr;
+            if (metadata.type != nullptr && other != metadata.type) {
+                const registered_type* const type = metadata.type;
+                void* const made = type->make != nullptr ? type->make() : type->create(reader, context);
+                std::shared_ptr<V> object(static_cast<V*>(type->as(typeid(V), made)),
+                                          [made, destroy = type->destroy](V*) { destroy(made); });
+                remember(object, type);
+                if (type->make != nullptr) {
+                    type->populate(reader, made, context);
+                }
+                out = std::move(object);
+            } else if (out) {
+                remember(out, other);
+                read_unnamed_object<T, V>(reader, out, context);
+            } else if constexpr (can_make<V>()) {
+                std::shared_ptr<V> object(make_new<V>());
+                remember(object, nullptr);
+                read_current(reader, *object, context);
+                out = std::move(object);
+            } else {
+                read_unnamed_object<T, V>(reader, out, context);
+                remember(out, nullptr);
+            }
+        }
+    }
+}
+
 } // namespace reflect_json::detail

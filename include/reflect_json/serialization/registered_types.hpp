@@ -3,7 +3,6 @@
 
 #include <reflect_json/core/json_reader.hpp>
 #include <reflect_json/core/json_writer.hpp>
-#include <reflect_json/serialization/settings.hpp>
 
 #include <deque>
 #include <functional>
@@ -20,6 +19,8 @@
 #include <vector>
 
 namespace reflect_json::detail {
+
+struct serialization_context;
 
 /// A public base of a registered type.
 struct registered_base {
@@ -40,6 +41,8 @@ struct registered_type {
     /// Reads a new object from the current token. Null if the type can't be
     /// created.
     void* (*create)(JsonReader& reader, const serialization_context& context);
+    /// Creates an object for populate. Null if that needs the JSON.
+    void* (*make)();
     /// Reads the current token into the object at `object`.
     void (*populate)(JsonReader& reader, void* object, const serialization_context& context);
     /// Deletes an object made by create.
