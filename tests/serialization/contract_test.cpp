@@ -33,7 +33,7 @@ struct Simple {
 class WithPrivate {
 public:
     int visible = 1;
-    static inline int counter = 0;
+    [[maybe_unused]] static inline int counter = 0;
 
 private:
     int hidden = 2;
