@@ -398,6 +398,81 @@ const auto dear = std::as_const(*store).SelectTokens("$.Items[?(@.Price > 10)].N
 const auto all = std::as_const(*store).SelectTokens("$..Name");                      // "Ball", "Car"
 ```
 
+## Dates
+
+`DateTime` keeps its kind and offset; `std::chrono` times work too.
+
+<!-- sample: dates -->
+```cpp
+struct Event {
+    DateTime When;
+    std::chrono::sys_seconds Logged;
+};
+```
+
+<!-- sample: date settings -->
+```cpp
+const Event event{DateTime::Parse("2026-12-04T10:30:00Z"), std::chrono::sys_days{std::chrono::December / 4 / 2026}};
+JsonSerializerSettings settings;
+settings.DateFormatString = "yyyy-MM-dd";
+const std::string json = JsonConvert::SerializeObject(event, settings); // {"When":"2026-12-04","Logged":"2026-12-04"}
+settings.DateFormatString.reset();
+settings.DateFormatHandling = DateFormatHandling::MicrosoftDateFormat;
+settings.DateTimeZoneHandling = DateTimeZoneHandling::Utc;
+const std::string microsoft = JsonConvert::SerializeObject(event, settings);
+// {"When":"\/Date(1796380200000)\/","Logged":"\/Date(1796342400000)\/"}
+```
+
+## Creating values
+
+A class can also name a `Factory` in `JsonObject`.
+
+<!-- sample: creation -->
+```cpp
+struct Bank {
+    explicit Bank(std::string name) : Name(std::move(name)) {}
+    std::string Name;
+    int Balance = 0;
+};
+
+class BankConverter : public CustomCreationConverter<Bank> {
+public:
+    Bank Create() const override { return Bank("central"); }
+};
+```
+
+## Metadata anywhere
+
+<!-- sample: metadata -->
+```cpp
+JsonSerializerSettings settings;
+settings.TypeNameHandling = TypeNameHandling::Auto;
+settings.MetadataPropertyHandling = MetadataPropertyHandling::ReadAhead; // $type need not come first
+const auto animal =
+    JsonConvert::DeserializeObject<std::unique_ptr<Animal>>(R"({"Name":"Rex","$type":"samples.Dog"})", settings);
+```
+
+## Defaults
+
+<!-- sample: default value -->
+```cpp
+struct Options {
+    [[=DefaultValue{8}]] int Threads = 8;
+    std::string Name;
+};
+```
+
+<!-- sample: default settings -->
+```cpp
+JsonConvert::DefaultSettings([] {
+    JsonSerializerSettings settings;
+    settings.DefaultValueHandling = DefaultValueHandling::Ignore;
+    return settings;
+});
+const std::string json = JsonConvert::SerializeObject(Options{.Threads = 8, .Name = "x"}); // {"Name":"x"}
+JsonConvert::DefaultSettings({});
+```
+
 ## Not supported
 
 XML, BSON, JSON Schema, `dynamic` values, data sets, and trace writers.

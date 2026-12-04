@@ -7,6 +7,7 @@
 #include <reflect_json/serialization/type_registry.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -437,6 +438,80 @@ void raw() {
     EXPECT(o.ToString(Formatting::None) == R"({"Script":new Date(1)})");
 }
 
+// [dates]
+struct Event {
+    DateTime When;
+    std::chrono::sys_seconds Logged;
+};
+// [end]
+
+void dates() {
+    // [date settings]
+    const Event event{DateTime::Parse("2026-12-04T10:30:00Z"), std::chrono::sys_days{std::chrono::December / 4 / 2026}};
+    JsonSerializerSettings settings;
+    settings.DateFormatString = "yyyy-MM-dd";
+    const std::string json = JsonConvert::SerializeObject(event, settings); // {"When":"2026-12-04","Logged":"2026-12-04"}
+    settings.DateFormatString.reset();
+    settings.DateFormatHandling = DateFormatHandling::MicrosoftDateFormat;
+    settings.DateTimeZoneHandling = DateTimeZoneHandling::Utc;
+    const std::string microsoft = JsonConvert::SerializeObject(event, settings);
+    // {"When":"\/Date(1796380200000)\/","Logged":"\/Date(1796342400000)\/"}
+    // [end]
+    EXPECT(json == R"({"When":"2026-12-04","Logged":"2026-12-04"})");
+    EXPECT(microsoft == R"({"When":"\/Date(1796380200000)\/","Logged":"\/Date(1796342400000)\/"})");
+}
+
+// [creation]
+struct Bank {
+    explicit Bank(std::string name) : Name(std::move(name)) {}
+    std::string Name;
+    int Balance = 0;
+};
+
+class BankConverter : public CustomCreationConverter<Bank> {
+public:
+    Bank Create() const override { return Bank("central"); }
+};
+// [end]
+
+void creation() {
+    JsonSerializerSettings settings;
+    settings.Converters = {std::make_shared<BankConverter>()};
+    const auto bank = JsonConvert::DeserializeObject<Bank>(R"({"Balance":5})", settings);
+    EXPECT(bank.Name == "central" && bank.Balance == 5);
+}
+
+void metadata() {
+    // [metadata]
+    JsonSerializerSettings settings;
+    settings.TypeNameHandling = TypeNameHandling::Auto;
+    settings.MetadataPropertyHandling = MetadataPropertyHandling::ReadAhead; // $type need not come first
+    const auto animal =
+        JsonConvert::DeserializeObject<std::unique_ptr<Animal>>(R"({"Name":"Rex","$type":"samples.Dog"})", settings);
+    // [end]
+    EXPECT(dynamic_cast<const Dog*>(animal.get()) != nullptr);
+}
+
+// [default value]
+struct Options {
+    [[=DefaultValue{8}]] int Threads = 8;
+    std::string Name;
+};
+// [end]
+
+void defaults() {
+    // [default settings]
+    JsonConvert::DefaultSettings([] {
+        JsonSerializerSettings settings;
+        settings.DefaultValueHandling = DefaultValueHandling::Ignore;
+        return settings;
+    });
+    const std::string json = JsonConvert::SerializeObject(Options{.Threads = 8, .Name = "x"}); // {"Name":"x"}
+    JsonConvert::DefaultSettings({});
+    // [end]
+    EXPECT(json == R"({"Name":"x"})");
+}
+
 } // namespace samples
 
 int main(int argc, char** argv) {
@@ -464,5 +539,9 @@ int main(int argc, char** argv) {
     nodes();
     paths();
     raw();
+    dates();
+    creation();
+    metadata();
+    defaults();
     return failures == 0 ? 0 : 1;
 }
