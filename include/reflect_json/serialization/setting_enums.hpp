@@ -71,4 +71,11 @@ enum class TypeNameHandling {
     return static_cast<TypeNameHandling>(static_cast<int>(a) | static_cast<int>(b));
 }
 
+/// How the metadata properties "$type", "$id" and "$values" are found.
+enum class MetadataPropertyHandling {
+    Default = 0,   ///< They must come first in their object.
+    ReadAhead = 1, ///< They can be anywhere: the JSON is read into a tree first.
+    Ignore = 2,    ///< They are ordinary properties.
+};
+
 } // namespace reflect_json

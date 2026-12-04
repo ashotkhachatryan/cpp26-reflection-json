@@ -61,6 +61,10 @@ struct JsonSerializerSettings {
     /// Chooses the names of types, in place of the registered ones.
     std::shared_ptr<const reflect_json::SerializationBinder> SerializationBinder = {};
 
+    /// How metadata properties such as "$type" are found. Unset means
+    /// MetadataPropertyHandling::Default.
+    std::optional<reflect_json::MetadataPropertyHandling> MetadataPropertyHandling = {};
+
     /// What numbers with a decimal point or an exponent are read as where
     /// the type doesn't say, such as in a tree. Unset keeps the reader's own.
     std::optional<reflect_json::FloatParseHandling> FloatParseHandling = {};
@@ -125,6 +129,7 @@ struct serialization_context {
     reflect_json::ReferenceLoopHandling reference_loop_handling = reflect_json::ReferenceLoopHandling::Error;
     reflect_json::TypeNameHandling type_name_handling = reflect_json::TypeNameHandling::None;
     const reflect_json::SerializationBinder* binder = nullptr;
+    reflect_json::MetadataPropertyHandling metadata_property_handling = reflect_json::MetadataPropertyHandling::Default;
     type_state* types = nullptr;
     /// The objects being written, outermost first. Null if not tracked.
     std::vector<ObjectReference>* writing = nullptr;

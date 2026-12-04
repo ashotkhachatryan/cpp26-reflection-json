@@ -620,6 +620,10 @@ template <typename E>
 const registered_type* read_metadata(JsonReader& reader, const serialization_context& context) {
     const TypeNameHandling handling = type_name_handling_of(context);
     const registered_type* type = nullptr;
+    if (context.metadata_property_handling == MetadataPropertyHandling::Ignore) {
+        read_skipping_comments(reader);
+        return nullptr;
+    }
     while (read_skipping_comments(reader) && reader.TokenType() == JsonToken::PropertyName) {
         const auto& name = std::get<std::string>(reader.Value());
         if (name == "$type") {
@@ -641,6 +645,33 @@ const registered_type* read_metadata(JsonReader& reader, const serialization_con
         }
     }
     return type;
+}
+
+/// Moves metadata properties to the front, in every object of a tree.
+inline void move_metadata_first(JToken& token) {
+    if (token.Type() == JTokenType::Object) {
+        auto& object = static_cast<JObject&>(token);
+        for (const char* name : {"$values", "$type", "$id"}) {
+            if (JProperty* const property = object.Property(name)) {
+                object.AddFirst(property->Remove());
+            }
+        }
+    }
+    for (JToken& child : token.Children()) {
+        move_metadata_first(child);
+    }
+}
+
+/// Reads the value at the reader into a tree with metadata properties first
+/// if they may be anywhere. Returns null otherwise.
+inline std::unique_ptr<JToken> read_ahead(JsonReader& reader, const serialization_context& context) {
+    if (context.metadata_property_handling != MetadataPropertyHandling::ReadAhead ||
+        (reader.TokenType() != JsonToken::StartObject && reader.TokenType() != JsonToken::StartArray)) {
+        return nullptr;
+    }
+    std::unique_ptr<JToken> tree = JToken::Load(reader);
+    move_metadata_first(*tree);
+    return tree;
 }
 
 /// Goes to the first property of an object, past any metadata, or to its
@@ -700,6 +731,7 @@ bool reads_named_type(const JsonReader& reader, const serialization_context& con
     if constexpr (category_of<V> == type_category::object && !has_type_converter<V>) {
         return reader.TokenType() == JsonToken::StartObject && context.types != nullptr &&
                !context.types->object_started && type_name_handling_of(context) != TypeNameHandling::None &&
+               context.metadata_property_handling != MetadataPropertyHandling::Ignore &&
                runtime_converter<V>(context) == nullptr;
     } else {
         return false;
@@ -957,7 +989,8 @@ bool read_wrapped_array(JsonReader& reader, const serialization_context& context
     } catch (...) {
         error = std::current_exception();
     }
-    if (read_metadata<T>(reader, context) != nullptr || reader.TokenType() != JsonToken::PropertyName ||
+    if (context.metadata_property_handling == MetadataPropertyHandling::Ignore ||
+        read_metadata<T>(reader, context) != nullptr || reader.TokenType() != JsonToken::PropertyName ||
         std::get<std::string>(reader.Value()) != "$values" || !read_skipping_comments(reader)) {
         std::rethrow_exception(error);
     }

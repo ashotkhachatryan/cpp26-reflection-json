@@ -582,6 +582,15 @@ public:
     [[nodiscard]] reflect_json::TypeNameHandling TypeNameHandling() const noexcept { return type_name_handling_; }
     void TypeNameHandling(reflect_json::TypeNameHandling value) noexcept { type_name_handling_ = value; }
 
+    /// How metadata properties such as "$type" are found. The default is
+    /// MetadataPropertyHandling::Default.
+    [[nodiscard]] reflect_json::MetadataPropertyHandling MetadataPropertyHandling() const noexcept {
+        return metadata_property_handling_;
+    }
+    void MetadataPropertyHandling(reflect_json::MetadataPropertyHandling value) noexcept {
+        metadata_property_handling_ = value;
+    }
+
     /// What chooses the names of types, or null for the registered names.
     [[nodiscard]] const std::shared_ptr<const reflect_json::SerializationBinder>& SerializationBinder() const noexcept {
         return binder_;
@@ -817,6 +826,9 @@ private:
         if (settings.TypeNameHandling) {
             type_name_handling_ = *settings.TypeNameHandling;
         }
+        if (settings.MetadataPropertyHandling) {
+            metadata_property_handling_ = *settings.MetadataPropertyHandling;
+        }
         if (settings.SerializationBinder) {
             binder_ = settings.SerializationBinder;
         }
@@ -836,7 +848,8 @@ private:
                 .missing_member_handling = missing_member_handling_,
                 .reference_loop_handling = reference_loop_handling_,
                 .type_name_handling = type_name_handling_,
-                .binder = binder_.get()};
+                .binder = binder_.get(),
+                .metadata_property_handling = metadata_property_handling_};
     }
 
     template <typename T>
@@ -856,7 +869,23 @@ private:
                                                               detail::type_name<T> + "' is not nullable.");
             }
         }
+        std::string path = reader.Path();
+        if (const std::unique_ptr<JToken> tree = detail::read_ahead(reader, context)) {
+            JTokenReader tree_reader(*tree, std::move(path));
+            copy_options(reader, tree_reader);
+            tree_reader.Read();
+            return detail::create_value<T>(tree_reader, context);
+        }
         return detail::create_value<T>(reader, context);
+    }
+
+    /// Gives a reader of a part of the JSON the options of the whole's.
+    static void copy_options(const JsonReader& from, JsonReader& to) {
+        to.MaxDepth(from.MaxDepth());
+        to.FloatParseHandling(from.FloatParseHandling());
+        to.DateParseHandling(from.DateParseHandling());
+        to.DateTimeZoneHandling(from.DateTimeZoneHandling());
+        to.DateFormatString(from.DateFormatString());
     }
 
     template <typename T>
@@ -871,6 +900,19 @@ private:
                 detail::throw_serialization_error(reader, "No JSON content found.");
             }
         }
+        std::string path = reader.Path();
+        if (const std::unique_ptr<JToken> tree = detail::read_ahead(reader, context)) {
+            JTokenReader tree_reader(*tree, std::move(path));
+            copy_options(reader, tree_reader);
+            tree_reader.Read();
+            populate_current(tree_reader, target, context);
+        } else {
+            populate_current(reader, target, context);
+        }
+    }
+
+    template <typename T>
+    static void populate_current(JsonReader& reader, T& target, const detail::serialization_context& context) {
         constexpr type_category category = category_of<T>;
         const JsonToken token = reader.TokenType();
         if (token == JsonToken::StartArray) {
@@ -912,6 +954,8 @@ private:
     reflect_json::MissingMemberHandling missing_member_handling_ = reflect_json::MissingMemberHandling::Ignore;
     reflect_json::TypeNameHandling type_name_handling_ = reflect_json::TypeNameHandling::None;
     std::shared_ptr<const reflect_json::SerializationBinder> binder_;
+    reflect_json::MetadataPropertyHandling metadata_property_handling_ =
+        reflect_json::MetadataPropertyHandling::Default;
     reflect_json::ReferenceLoopHandling reference_loop_handling_ = reflect_json::ReferenceLoopHandling::Error;
     std::vector<std::shared_ptr<const JsonConverter<>>> converters_;
 };

@@ -228,3 +228,50 @@ TEST_CASE("an error in a named object can be handled", "[type_name]") {
     CHECK(zoo.First == nullptr);
     CHECK(zoo.All.at(0)->Name == "n");
 }
+
+TEST_CASE("metadata must come first by default", "[metadata]") {
+    const std::string json = R"({"Name":"x","$type":"type_name_test.Dog"})";
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<std::unique_ptr<Animal>>(json, with(TypeNameHandling::Auto)),
+                    JsonSerializationException);
+    auto settings = with(TypeNameHandling::Auto);
+    settings.MetadataPropertyHandling = MetadataPropertyHandling::ReadAhead;
+    const auto dog = JsonConvert::DeserializeObject<std::unique_ptr<Animal>>(json, settings);
+    CHECK(dog->legs() == 4);
+    CHECK(dog->Name == "x");
+}
+
+TEST_CASE("metadata can be read ahead", "[metadata]") {
+    auto settings = with(TypeNameHandling::Auto);
+    settings.MetadataPropertyHandling = MetadataPropertyHandling::ReadAhead;
+    const auto zoo = JsonConvert::DeserializeObject<Zoo>(
+        R"({"All":[{"Wings":3,"$id":"1","$type":"type_name_test.Bird"}],"First":{"Good":false,"$type":"type_name_test.Dog"}})",
+        settings);
+    CHECK(dynamic_cast<const Bird&>(*zoo.All.at(0)).Wings == 3);
+    CHECK_FALSE(dynamic_cast<const Dog&>(*zoo.First).Good);
+    CHECK(JsonConvert::DeserializeObject<std::vector<int>>(R"({"$values":[1],"$type":"vector<int>"})", settings).size() == 1);
+    CHECK(JsonConvert::DeserializeObject<std::vector<int>>("[1,2]", settings).size() == 2);
+    CHECK(JsonConvert::DeserializeObject<int>("3", settings) == 3);
+    Zoo existing;
+    JsonConvert::PopulateObject(R"({"First":{"Name":"p","$type":"type_name_test.Dog"}})", existing, settings);
+    CHECK(existing.First->Name == "p");
+    CHECK_THROWS_WITH(JsonConvert::DeserializeObject<Zoo>("{\n\"First\":{\"Name\":1,\"$type\":\"nope\"}}", settings),
+                      StartsWith("Type specified in JSON 'nope' was not resolved. Path 'First.$type', line 2"));
+    // Text after the value is the same error either way.
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Stone>("{} 1", settings), JsonReaderException);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<Stone>("{} 1"), JsonReaderException);
+}
+
+TEST_CASE("metadata can be ignored", "[metadata]") {
+    auto settings = with(TypeNameHandling::All);
+    settings.MetadataPropertyHandling = MetadataPropertyHandling::Ignore;
+    const auto map = JsonConvert::DeserializeObject<std::map<std::string, std::string>>(R"({"$type":"x","$id":"1"})", settings);
+    CHECK(map.at("$type") == "x");
+    CHECK(map.at("$id") == "1");
+    CHECK(JsonConvert::DeserializeObject<std::map<std::string, int>>("{}", settings).empty());
+    CHECK(JsonConvert::DeserializeObject<std::shared_ptr<Plain>>(R"({"$type":"nope","A":1})", settings)->A == 1);
+    CHECK_THROWS_AS(JsonConvert::DeserializeObject<std::vector<int>>(R"({"$values":[1]})", settings),
+                    JsonSerializationException);
+    JsonSerializer serializer;
+    serializer.MetadataPropertyHandling(MetadataPropertyHandling::ReadAhead);
+    CHECK(serializer.MetadataPropertyHandling() == MetadataPropertyHandling::ReadAhead);
+}
