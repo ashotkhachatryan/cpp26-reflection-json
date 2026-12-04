@@ -25,6 +25,7 @@ add_library(reflect_json_core
   src/date_time.cpp
   src/decimal.cpp
   src/exceptions.cpp
+  src/json_path.cpp
   src/json_position.cpp
   src/json_reader.cpp
   src/json_text_reader.cpp

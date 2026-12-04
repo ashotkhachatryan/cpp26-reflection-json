@@ -115,6 +115,12 @@ class JToken;
 class JValue;
 class JsonSerializer;
 
+/// How SelectToken and SelectTokens work.
+struct JsonSelectSettings {
+    /// Whether a part of the path that matches nothing throws JsonException.
+    bool ErrorWhenNoMatch = false;
+};
+
 namespace detail {
 class token_loader;
 
@@ -353,6 +359,19 @@ public:
     /// only a null pointer.
     [[nodiscard]] static bool DeepEquals(const JToken& a, const JToken& b);
     [[nodiscard]] static bool DeepEquals(const JToken* a, const JToken* b);
+
+    /// The node a JSONPath leads to from here, or null if there is none.
+    /// Throws JsonException if there are several, or the path isn't valid.
+    ///
+    /// A path is made of `.name`, `['name']`, `[0]`, `.*` and `[*]`, the slice
+    /// `[start:end:step]`, the unions `[0,2]` and `['a','b']`, and `..` before
+    /// a name or a wildcard (at any depth). It may start with `$`.
+    [[nodiscard]] JToken* SelectToken(std::string_view path, const JsonSelectSettings& settings = {});
+    [[nodiscard]] const JToken* SelectToken(std::string_view path, const JsonSelectSettings& settings = {}) const;
+    /// Every node a JSONPath leads to from here, in order.
+    [[nodiscard]] std::vector<JToken*> SelectTokens(std::string_view path, const JsonSelectSettings& settings = {});
+    [[nodiscard]] std::vector<const JToken*> SelectTokens(std::string_view path,
+                                                          const JsonSelectSettings& settings = {}) const;
 
     /// Whether the node knows where it was in the JSON it was loaded from.
     [[nodiscard]] bool HasLineInfo() const noexcept { return line_number_ > 0; }
