@@ -2,6 +2,7 @@
 #include <reflect_json/json_convert.hpp>
 #include <reflect_json/serialization/type_registry.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -51,6 +52,13 @@ struct Sample {
     [[=JsonExtensionData{}]] std::map<std::string, std::string> Rest;
 };
 
+/// Whether a map has a key that would be metadata if it came first. Maps are
+/// written sorted, so such a key doesn't have to stay where it was.
+bool has_metadata_key(const Sample& value) {
+    return std::ranges::any_of(value.Map, [](const auto& item) { return item.first.starts_with('$'); }) ||
+           std::ranges::any_of(value.Children, has_metadata_key);
+}
+
 } // namespace sample
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -67,6 +75,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         value = JsonConvert::DeserializeObject<sample::Sample>(
             std::string_view(reinterpret_cast<const char*>(data), size), settings);
     } catch (const JsonException&) {
+        return 0;
+    }
+    if (sample::has_metadata_key(value)) {
         return 0;
     }
     const std::string text = JsonConvert::SerializeObject(value, settings);

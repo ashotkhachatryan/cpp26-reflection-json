@@ -14,13 +14,15 @@ function(add_fuzz_target name)
     target_sources(${name} PRIVATE driver.cpp)
     set(time -seconds=${REFLECT_JSON_FUZZ_SECONDS})
   endif()
-  add_test(NAME ${name} COMMAND ${name} ${time} ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+  add_test(NAME ${name} COMMAND ${name} ${time} -seed=1 ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
   # ASan's record of returned stack frames fills up with those that
   # exceptions left, and gets slow.
   set_tests_properties(${name} PROPERTIES LABELS fuzz
     ENVIRONMENT ASAN_OPTIONS=detect_stack_use_after_return=0)
 endfunction()
 
+# The tests use one seed, so they do the same each time; without one, the
+# driver picks its own.
 add_fuzz_target(fuzz_reader reflect_json_core)
 add_fuzz_target(fuzz_dom reflect_json_core)
 add_fuzz_target(fuzz_json_path reflect_json_core)
