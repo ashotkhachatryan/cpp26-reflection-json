@@ -156,9 +156,13 @@ inline constexpr on_error_function on_error_of = [] -> on_error_function {
 template <typename A, typename T>
 void call_callbacks(T& object) {
     using C = std::remove_const_t<T>;
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
-        (call_callback<callbacks<C, A>[I]>(object), ...);
-    }(std::make_index_sequence<callbacks<C, A>.size()>());
+    if constexpr (!callbacks<C, A>.empty()) {
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            (call_callback<callbacks<C, A>[I]>(object), ...);
+        }(std::make_index_sequence<callbacks<C, A>.size()>());
+    } else {
+        (void)object;
+    }
 }
 
 } // namespace detail

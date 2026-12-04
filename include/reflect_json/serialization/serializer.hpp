@@ -260,6 +260,13 @@ bool skips_loop(const JsonWriter& writer, const M& value, const serialization_co
     }
 }
 
+/// Where a writer is. A named type, so handle_error() isn't compiled again
+/// for every type that is written.
+struct container_path {
+    const JsonWriter& writer;
+    std::string operator()() const { return writer.ContainerPath(); }
+};
+
 /// handle_error() for an error while writing `value`.
 template <typename T, typename Member>
 bool handle_write_error(const JsonWriter& writer, const T& value, Member&& member,
@@ -269,7 +276,7 @@ bool handle_write_error(const JsonWriter& writer, const T& value, Member&& membe
         on_error = on_error_of<const T>;
     }
     return handle_error(context.errors, const_cast<void*>(static_cast<const void*>(std::addressof(value))), typeid(T),
-                        on_error, std::forward<Member>(member), [&] { return writer.ContainerPath(); });
+                        on_error, std::forward<Member>(member), container_path{writer});
 }
 
 /// Completes the output after a value that failed: null for a property

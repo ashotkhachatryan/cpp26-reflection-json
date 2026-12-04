@@ -633,6 +633,12 @@ runtime_property make_accessor_property() {
     return property;
 }
 
+/// Puts members with an Order after those without, which count as -1, in
+/// order; equal orders keep their declaration order.
+inline void sort_by_order(std::vector<runtime_property>& properties) {
+    std::ranges::stable_sort(properties, {}, [](const runtime_property& p) { return p.order.value_or(-1); });
+}
+
 /// Builds the runtime contract of T from its compile-time contract.
 template <typename T>
 runtime_object_contract make_runtime_contract() {
@@ -719,9 +725,7 @@ runtime_object_contract make_runtime_contract() {
     [&]<std::size_t... I>(std::index_sequence<I...>) {
         (properties.push_back(make_accessor_property<T, I>()), ...);
     }(std::make_index_sequence<accessors_of<T>.accessors.size()>());
-    // Members with an Order follow those without, which count as -1, in
-    // order; equal orders keep their declaration order.
-    std::ranges::stable_sort(properties, {}, [](const runtime_property& p) { return p.order.value_or(-1); });
+    sort_by_order(properties);
     runtime_object_contract contract(std::move(properties));
     contract.missing_member_handling = missing_member_handling;
     if constexpr (extension_data_of<T> != std::meta::info{}) {
@@ -856,7 +860,7 @@ inline const runtime_object_contract& resolve_contract(const DefaultContractReso
             }
         }
     }
-    std::ranges::stable_sort(properties, {}, [](const runtime_property& p) { return p.order.value_or(-1); });
+    sort_by_order(properties);
     auto contract = std::make_shared<runtime_object_contract>(std::move(properties));
     contract->missing_member_handling = to_setting(changed.MissingMemberHandling);
     contract->write_extension_data = base.write_extension_data;

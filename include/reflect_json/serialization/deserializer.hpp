@@ -548,6 +548,13 @@ void read_member(JsonReader& reader, void* object, const runtime_property& prope
     }
 }
 
+/// Where a reader is. A named type, so handle_error() isn't compiled again
+/// for every type that is read.
+struct reader_path {
+    const JsonReader& reader;
+    std::string operator()() const { return reader.Path(); }
+};
+
 /// handle_error() for an error while reading into `object`.
 template <typename T, typename Member>
 bool handle_read_error(const JsonReader& reader, T* object, Member&& member, const serialization_context& context) {
@@ -556,7 +563,7 @@ bool handle_read_error(const JsonReader& reader, T* object, Member&& member, con
         on_error = on_error_of<T>;
     }
     return handle_error(context.errors, object, typeid(T), on_error, std::forward<Member>(member),
-                        [&] { return reader.Path(); });
+                        reader_path{reader});
 }
 
 /// Moves past a value that failed, to the end of what is nested deeper
@@ -850,6 +857,14 @@ void read_named_object(JsonReader& reader, T& out, const serialization_context& 
 /// What the JSON had for a property of an object being read.
 enum class presence : unsigned char { none, null, value };
 
+/// Whether some property is required or is set to its default if missing.
+inline bool tracks_presence(const std::vector<runtime_property>& properties, const serialization_context& context) {
+    return std::ranges::any_of(properties, [&](const runtime_property& property) {
+        return (property.required.has_value && property.required.value != Required::Default) ||
+               has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate);
+    });
+}
+
 /// Checks a property once its object has been read: a required property
 /// must be there, and with a value if it requires one. A missing property
 /// whose DefaultValueHandling includes Populate gets its default.
@@ -976,10 +991,7 @@ void read_object(JsonReader& reader, T& out, const serialization_context& contex
     const auto& properties = contract.properties();
     // What the JSON has for each property, kept only when some property is
     // required or sets missing members to their default.
-    const bool track_presence = std::ranges::any_of(properties, [&](const runtime_property& property) {
-        return (property.required.has_value && property.required.value != Required::Default) ||
-               has_flag(property.resolved_default_value_handling(context), DefaultValueHandling::Populate);
-    });
+    const bool track_presence = tracks_presence(properties, context);
     std::vector<presence> presences(track_presence ? properties.size() : 0, presence::none);
     for (; more; more = read_skipping_comments(reader)) {
         if (reader.TokenType() == JsonToken::EndObject) {
