@@ -22,6 +22,8 @@ namespace detail {
 
 namespace {
 
+/// How deep conditions may be inside conditions.
+constexpr int max_condition_depth = 64;
 
 class path_parser {
 public:
@@ -149,6 +151,8 @@ private:
         require_more("Path ended with open indexer.");
         if (peek() == '\'') {
             parse_names(steps, close, scan);
+        } else if (peek() == '?') {
+            parse_query(steps, close, scan);
         } else {
             parse_indexes(steps, close);
         }
@@ -277,6 +281,161 @@ private:
         }
     }
 
+    void parse_query(path_steps& steps, char close, bool scan) {
+        ++position_;
+        require_more("Path ended with open indexer.");
+        if (peek() != '(') {
+            fail_at("Unexpected character while parsing path indexer: ");
+        }
+        ++position_;
+        if (++condition_depth_ > max_condition_depth) {
+            fail("Path has too many conditions inside conditions.");
+        }
+        query_step step{std::make_shared<const path_condition>(parse_comparisons()), scan};
+        --condition_depth_;
+        skip_spaces();
+        require_more("Path ended with open indexer.");
+        if (peek() != close) {
+            fail_at("Unexpected character while parsing path indexer: ");
+        }
+        ++position_;
+        steps.emplace_back(std::move(step));
+    }
+
+    /// Parses comparisons and the ')' that ends them.
+    std::vector<path_comparison> parse_comparisons() {
+        std::vector<path_comparison> comparisons;
+        while (true) {
+            path_comparison comparison;
+            comparison.left = parse_operand();
+            if (peek() != ')' && peek() != '&' && peek() != '|') {
+                comparison.op = parse_operator();
+                comparison.right = parse_operand();
+            }
+            const char c = peek();
+            if (c == ')') {
+                ++position_;
+                comparisons.push_back(std::move(comparison));
+                return comparisons;
+            }
+            if (!match("&&") && !match("||")) {
+                fail_at("Unexpected character while parsing path query: ");
+            }
+            comparison.and_next = c == '&';
+            comparisons.push_back(std::move(comparison));
+        }
+    }
+
+    path_operand parse_operand() {
+        skip_spaces();
+        require_more("Path ended with open query.");
+        path_operand operand;
+        const char c = peek();
+        if (c == '$' || c == '@') {
+            path_steps steps;
+            if (c == '$') {
+                steps.emplace_back(root_step{});
+            }
+            ++position_;
+            parse_steps(steps, true);
+            operand = std::move(steps);
+        } else {
+            operand = parse_value();
+        }
+        skip_spaces();
+        require_more("Path ended with open query.");
+        return operand;
+    }
+
+    path_operand parse_value() {
+        const char c = peek();
+        if (c == '\'') {
+            return JValue(parse_quoted());
+        }
+        if ((c >= '0' && c <= '9') || c == '-') {
+            return parse_number();
+        }
+        if (match("true")) {
+            return JValue(true);
+        }
+        if (match("false")) {
+            return JValue(false);
+        }
+        if (match("null")) {
+            return JValue(nullptr);
+        }
+        if (c == '/') {
+            return parse_regex();
+        }
+        fail_at("Unexpected character while parsing path query: ");
+    }
+
+    JValue parse_number() {
+        const std::size_t start = position_;
+        while (!at_end() && peek() != ' ' && peek() != ')' && peek() != '&' && peek() != '|') {
+            ++position_;
+        }
+        const std::string_view text = text_.substr(start, position_ - start);
+        const char* const end = text.data() + text.size();
+        if (text.find_first_of(".eE") == std::string_view::npos) {
+            std::int64_t value = 0;
+            if (const auto result = std::from_chars(text.data(), end, value);
+                result.ec == std::errc{} && result.ptr == end) {
+                return JValue(value);
+            }
+        } else {
+            double value = 0;
+            if (const auto result = std::from_chars(text.data(), end, value);
+                result.ec == std::errc{} && result.ptr == end) {
+                return JValue(value);
+            }
+        }
+        position_ = start;
+        fail("'" + std::string(text) + "' isn't a number.");
+    }
+
+    std::regex parse_regex() {
+        const std::size_t start = position_++;
+        while (!at_end() && peek() != '/') {
+            position_ += peek() == '\\' ? 2 : 1;
+        }
+        if (at_end()) {
+            position_ = text_.size();
+            fail("Path ended with an open regex.");
+        }
+        ++position_;
+        while (!at_end() && ((peek() >= 'a' && peek() <= 'z') || (peek() >= 'A' && peek() <= 'Z'))) {
+            ++position_;
+        }
+        return compile_path_regex(text_.substr(start, position_ - start));
+    }
+
+    bool match(std::string_view expected) {
+        if (text_.substr(position_).starts_with(expected)) {
+            position_ += expected.size();
+            return true;
+        }
+        return false;
+    }
+
+    path_operator parse_operator() {
+        // Longer operators come before the ones they start with.
+        static constexpr std::pair<std::string_view, path_operator> operators[] = {
+            {"===", path_operator::strict_equals},  {"==", path_operator::equals},
+            {"=~", path_operator::regex_match},     {"!==", path_operator::strict_not_equals},
+            {"!=", path_operator::not_equals},      {"<>", path_operator::not_equals},
+            {"<=", path_operator::less_or_equal},   {"<", path_operator::less},
+            {">=", path_operator::greater_or_equal}, {">", path_operator::greater},
+        };
+        for (const auto& [text, op] : operators) {
+            if (match(text)) {
+                return op;
+            }
+        }
+        fail("Could not read query operator.");
+    }
+
+    int condition_depth_ = 0;
     std::string_view text_;
     std::size_t position_ = 0;
 };
@@ -423,6 +582,26 @@ struct path_evaluator {
             }
         }
     }
+
+    void operator()(const query_step& step) const {
+        for (const JToken* const token : from) {
+            if (step.scan) {
+                for (const JToken& node : token->DescendantsAndSelf()) {
+                    if (step.condition->holds(root, node)) {
+                        to.push_back(&node);
+                    }
+                }
+            } else {
+                for (const JToken& child : token->Children()) {
+                    if (step.condition->holds(root, child)) {
+                        to.push_back(&child);
+                    }
+                }
+            }
+        }
+    }
+
+    void operator()(const root_step&) const { to.push_back(&root); }
 };
 
 const JToken* only(const token_list& tokens) {

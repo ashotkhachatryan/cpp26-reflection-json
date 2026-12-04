@@ -364,8 +364,16 @@ public:
     /// Throws JsonException if there are several, or the path isn't valid.
     ///
     /// A path is made of `.name`, `['name']`, `[0]`, `.*` and `[*]`, the slice
-    /// `[start:end:step]`, the unions `[0,2]` and `['a','b']`, and `..` before
-    /// a name or a wildcard (at any depth). It may start with `$`.
+    /// `[start:end:step]`, the unions `[0,2]` and `['a','b']`, `..` before a
+    /// name, a wildcard or a condition (at any depth), and conditions on the
+    /// children, `[?(@.price < 10 && @.name)]`. It may start with `$`.
+    ///
+    /// A condition is a path from the child (`@`) or from here (`$`), which
+    /// must lead somewhere, or two paths or values (numbers, 'text', true,
+    /// false, null) with ==, !=, <>, <, <=, >, >= or the strict === and !==
+    /// between them, or `path =~ /regex/flags`. Conditions are joined with
+    /// && and ||, grouped from the right. Regexes are ECMAScript ones for
+    /// bytes, without backreferences; their flags are i, m and s.
     [[nodiscard]] JToken* SelectToken(std::string_view path, const JsonSelectSettings& settings = {});
     [[nodiscard]] const JToken* SelectToken(std::string_view path, const JsonSelectSettings& settings = {}) const;
     /// Every node a JSONPath leads to from here, in order.

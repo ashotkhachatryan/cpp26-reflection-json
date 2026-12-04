@@ -25,6 +25,7 @@ add_executable(reflect_json_tests
   core/json_text_writer_test.cpp
   core/json_token_test.cpp
   core/json_writer_test.cpp
+  dom/json_path_query_test.cpp
   dom/json_path_test.cpp
   dom/jtoken_test.cpp
   dom/jconstructor_test.cpp
