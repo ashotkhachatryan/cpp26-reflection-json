@@ -159,3 +159,12 @@ if(TARGET reflect_json_example)
   set_tests_properties(example PROPERTIES
     PASS_REGULAR_EXPRESSION "Expected error: Could not convert string to integer: old\\. Path 'Age'")
 endif()
+
+# The installed package works in another project.
+if(REFLECT_JSON_INSTALL)
+  add_test(NAME package COMMAND ${CMAKE_COMMAND}
+    -DBUILD_DIR=${PROJECT_BINARY_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/package_work
+    -DEXPECTED_VERSION=${PROJECT_VERSION} -DTOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
+    -DFLAGS=${CMAKE_CXX_FLAGS} -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/package/run.cmake)
+endif()

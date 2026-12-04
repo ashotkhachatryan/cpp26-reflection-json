@@ -1,10 +1,18 @@
 cmake_minimum_required(VERSION 3.28)
-project(reflect_json LANGUAGES CXX)
+
+# The version is the one in version.hpp.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/include/reflect_json/version.hpp" version_header)
+foreach(part MAJOR MINOR PATCH)
+  string(REGEX MATCH "REFLECT_JSON_VERSION_${part} ([0-9]+)" _ "${version_header}")
+  set(version_${part} "${CMAKE_MATCH_1}")
+endforeach()
+project(reflect_json VERSION ${version_MAJOR}.${version_MINOR}.${version_PATCH} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+include(GNUInstallDirs)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # Flags for our own targets only, so third-party code builds with its defaults.
@@ -43,18 +51,38 @@ add_library(reflect_json_core
   src/time_text.cpp)
 add_library(reflect_json::core ALIAS reflect_json_core)
 target_include_directories(reflect_json_core PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(reflect_json_core PUBLIC cxx_std_26)
-target_link_libraries(reflect_json_core PRIVATE reflect_json_warnings)
+target_link_libraries(reflect_json_core PRIVATE $<BUILD_LOCAL_INTERFACE:reflect_json_warnings>)
+set_target_properties(reflect_json_core PROPERTIES EXPORT_NAME core)
 
 # reflect_json: the header-only reflection serializer on top of the core.
 # Users of it need -freflection too.
 add_library(reflect_json INTERFACE)
 add_library(reflect_json::reflect_json ALIAS reflect_json)
 target_include_directories(reflect_json INTERFACE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(reflect_json INTERFACE -freflection)
 target_link_libraries(reflect_json INTERFACE reflect_json_core)
+
+option(REFLECT_JSON_INSTALL "Generate the reflect_json install target" ${PROJECT_IS_TOP_LEVEL})
+if(REFLECT_JSON_INSTALL)
+  include(CMakePackageConfigHelpers)
+  set(package_dir ${CMAKE_INSTALL_LIBDIR}/cmake/reflect_json)
+  install(TARGETS reflect_json_core reflect_json EXPORT reflect_json_targets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(DIRECTORY include/reflect_json DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(EXPORT reflect_json_targets NAMESPACE reflect_json:: DESTINATION ${package_dir})
+  write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/reflect_json-config-version.cmake
+    COMPATIBILITY SameMinorVersion)
+  install(FILES cmake/reflect_json-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/reflect_json-config-version.cmake
+    DESTINATION ${package_dir})
+endif()
 
 option(REFLECT_JSON_BUILD_EXAMPLES "Build the reflect_json examples" ON)
 if(REFLECT_JSON_BUILD_EXAMPLES)
