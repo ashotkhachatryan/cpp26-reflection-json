@@ -1,0 +1,68 @@
+# Builds and tests every preset with the official GCC 16.1 image, which has
+# reflection behind -freflection. The presets' toolchain file finds the
+# compiler under GCC_TRUNK_ROOT, which is /usr/local in that image.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.preset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: gcc:16.1
+      # LeakSanitizer needs ptrace.
+      options: --cap-add SYS_PTRACE
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [debug, asan, coverage, release]
+    steps:
+      - name: Install tools
+        run: apt-get update && apt-get install -y --no-install-recommends cmake python3 git
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DGCC_TRUNK_ROOT=/usr/local
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }} --parallel "$(nproc)"
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --parallel "$(nproc)"
+      - name: Coverage report
+        if: matrix.preset == 'coverage'
+        run: python3 scripts/coverage.py | tee coverage.txt
+      - name: Upload coverage report
+        if: matrix.preset == 'coverage'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.txt
+
+  # Compile times on shared runners vary too much for a budget, so this job
+  # only reports them.
+  compile-time:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: gcc:16.1
+    steps:
+      - name: Install tools
+        run: apt-get update && apt-get install -y --no-install-recommends python3
+      - uses: actions/checkout@v4
+      - name: Measure
+        env:
+          REFLECT_JSON_BENCH_CXX: /usr/local/bin/g++
+        run: |
+          python3 bench/compile_time/run.py > times.txt
+          cat times.txt
+          { echo '```'; cat times.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

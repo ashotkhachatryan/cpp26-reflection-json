@@ -9,6 +9,7 @@ With --check, the script fails if a case with a budget goes over it.
     bench/compile_time/run.py --check          # only cases with a budget
 """
 import argparse
+import os
 import pathlib
 import subprocess
 import sys
@@ -19,7 +20,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from generate import generate  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-COMPILER = pathlib.Path.home() / "opt" / "gcc-trunk" / "bin" / "g++"
+# REFLECT_JSON_BENCH_CXX names another compiler.
+COMPILER = pathlib.Path(os.environ.get("REFLECT_JSON_BENCH_CXX", pathlib.Path.home() / "opt" / "gcc-trunk" / "bin" / "g++"))
 
 # (structs, members, optimization, budget in seconds or None)
 CASES = [
